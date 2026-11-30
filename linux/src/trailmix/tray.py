@@ -20,7 +20,7 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator  # noqa: E402
 from gi.repository import GLib, Gtk  # noqa: E402
 
-from trailmix import config, duration, echo, engine, jobs, recording  # noqa: E402
+from trailmix import config, duration, echo, engine, jobs, portal, recording  # noqa: E402
 from trailmix.log import log  # noqa: E402
 from trailmix.notify import notify  # noqa: E402
 
@@ -70,6 +70,9 @@ class Tray:
 
         menu.append(self._check("Computer audio", self.cfg.computer_audio, "sources.computer_audio", recording_now))
         menu.append(self._check("Microphone", self.cfg.microphone, "sources.microphone", recording_now))
+        video_item = Gtk.MenuItem(label="Video capture")
+        video_item.set_submenu(self._video_menu(recording_now))
+        menu.append(video_item)
         stop_after = Gtk.MenuItem(label="Stop after")
         stop_after.set_submenu(self._stop_after_menu())
         menu.append(stop_after)
@@ -86,6 +89,40 @@ class Tray:
         self.ind.set_icon_full(ICON_RECORDING if recording_now else ICON_IDLE,
                                "recording" if recording_now else "idle")
         self.tick()
+
+    def _video_menu(self, locked: bool) -> Gtk.Menu:
+        sub = Gtk.Menu()
+        remembered = portal.load_remembered()
+        screen_label = f"Remembered {remembered.label}" if remembered else "Screen or window (asks once)"
+        none = Gtk.RadioMenuItem.new_with_label_from_widget(None, "None (audio only)")
+        screen = Gtk.RadioMenuItem.new_with_label_from_widget(none, screen_label)
+        (screen if self.cfg.video else none).set_active(True)
+        for item, mode in ((none, "none"), (screen, "screen")):
+            item.set_sensitive(not locked)  # can't change sources mid-recording
+            item.connect("toggled", self._on_video_toggled, mode)
+            sub.append(item)
+        sub.append(Gtk.SeparatorMenuItem())
+        sub.append(self._item("Choose screen or window…", self.choose_video, sensitive=not locked))
+        return sub
+
+    def _on_video_toggled(self, item: Gtk.RadioMenuItem, mode: str) -> None:
+        if item.get_active():
+            self.save_config({"capture.mode": mode})
+
+    def choose_video(self, *_: object) -> None:
+        try:
+            r = portal.choose()
+        except portal.PortalCancelled:
+            return
+        except Exception as e:
+            log.exception("screen picker failed")
+            notify("trailmix: can't capture the screen", str(e))
+            return
+        if not self.cfg.video:
+            self.save_config({"capture.mode": "screen"})
+        else:
+            self._rebuild_later()
+        log.info("video source chosen: %s", r.label)
 
     def _stop_after_menu(self) -> Gtk.Menu:
         sub = Gtk.Menu()
@@ -147,9 +184,9 @@ class Tray:
         if not self.rec:
             self.ind.set_label("", "")
             return True
-        if not self.rec.alive():
-            log.error("capture died:\n%s", self.rec.recorder.tail())
-            notify("trailmix: recording stopped", "ffmpeg exited unexpectedly; see trailmix.log")
+        if problem := self.rec.problem():
+            log.error("%s", problem)
+            notify("trailmix: recording stopped", problem.splitlines()[0])
             self.stop()
             return True
         remaining = self.rec.limit.remaining(self.rec.elapsed())
@@ -182,11 +219,10 @@ class Tray:
     # --- actions ---------------------------------------------------------------
 
     def start(self, *_: object) -> None:
-        if not (self.cfg.microphone or self.cfg.computer_audio):
-            notify("trailmix", "both sources are off: turn on Computer audio or Microphone")
-            return
         try:
             self.rec = recording.Recording(self.cfg, recording.limit_for(self.cfg, self.next_limit_s))
+        except portal.PortalCancelled:
+            self.rec = None  # user closed the picker: not an error
         except Exception as e:
             log.exception("could not start recording")
             notify("trailmix: can't record", str(e))

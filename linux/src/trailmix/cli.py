@@ -10,7 +10,8 @@ from pathlib import Path
 
 import numpy as np
 
-from trailmix import capture, config, doctor, duration, echo, engine, jobs, log as logmod, recording
+from trailmix import capture, config, doctor, duration, echo, engine, jobs, portal, recording
+from trailmix import log as logmod
 from trailmix.log import log
 
 
@@ -41,11 +42,16 @@ def cmd_record(args: argparse.Namespace) -> int:
         cfg,
         microphone=cfg.microphone and not args.no_mic,
         computer_audio=cfg.computer_audio and not args.no_system,
+        video=args.video if args.video is not None else cfg.video,
     )
     user_s = duration.parse_duration(args.stop_after) if args.stop_after else None
     lock = recording.acquire_lock()
     _cleanup_stale_echo()
-    rec = recording.Recording(cfg, recording.limit_for(cfg, user_s))
+    try:
+        rec = recording.Recording(cfg, recording.limit_for(cfg, user_s))
+    except (portal.PortalError, ValueError, RuntimeError) as e:
+        print(f"not recording: {e}", file=sys.stderr)
+        return 1
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
@@ -55,8 +61,8 @@ def cmd_record(args: argparse.Namespace) -> int:
         if remaining is not None and remaining <= 0:
             log.info("time limit reached")
             break
-        if not rec.alive():
-            log.error("ffmpeg stopped on its own:\n%s", rec.recorder.tail())
+        if problem := rec.problem():
+            log.error("%s", problem)
             break
     rec.stop()
     lock.close()
@@ -117,6 +123,16 @@ def cmd_download_model(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_choose_video(args: argparse.Namespace) -> int:
+    try:
+        r = portal.choose()
+    except portal.PortalCancelled:
+        print("cancelled; previous choice kept", file=sys.stderr)
+        return 1
+    print(f"will record this {r.label} (choice remembered)")
+    return 0
+
+
 def cmd_timer(args: argparse.Namespace) -> int:
     try:
         s = duration.parse_duration(args.duration)
@@ -170,6 +186,8 @@ def parser() -> argparse.ArgumentParser:
     r.add_argument("--stop-after", help="70, 70m, 1:10, 1h10m, 90s")
     r.add_argument("--no-mic", action="store_true")
     r.add_argument("--no-system", action="store_true")
+    r.add_argument("--video", action=argparse.BooleanOptionalAction, default=None,
+                   help="also record a screen or window (default: capture.mode in config)")
     r.add_argument("--no-process", action="store_true", help="skip mix + transcript")
     r.set_defaults(fn=cmd_record)
 
@@ -189,6 +207,9 @@ def parser() -> argparse.ArgumentParser:
     tm = sub.add_parser("timer", help="show how a Stop after duration is read")
     tm.add_argument("duration")
     tm.set_defaults(fn=cmd_timer)
+
+    cv = sub.add_parser("choose-video", help="pick the screen or window to record (remembered)")
+    cv.set_defaults(fn=cmd_choose_video)
 
     dm = sub.add_parser("download-model", help="fetch the transcription model now")
     dm.set_defaults(fn=cmd_download_model)

@@ -1,6 +1,6 @@
 # trailmix
 
-> **Linux:** this fork's `linux` branch has a Linux port (PipeWire audio, Parakeet ONNX transcription, tray icon) in [`linux/`](linux/README.md). Everything below describes the macOS original.
+> **Linux:** this fork's `linux` branch has a Linux port (PipeWire audio, screen/window video via the desktop portal, Parakeet ONNX transcription, tray icon) in [`linux/`](linux/README.md). Everything below describes the macOS original.
 
 Record and transcribe meetings and webinars on-device.
 

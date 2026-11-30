@@ -32,6 +32,9 @@ class Config:
     quantization: str | None = DEFAULT_QUANTIZATION  # None = full precision (fp32)
     providers: tuple[str, ...] = ("CPUExecutionProvider",)
     echo_cancellation: bool = False
+    video: bool = False  # capture.mode == "screen": record a monitor or window too
+    fps: int = 30
+    codec: str = "hevc"
     max_recording_hours: float = 8.0
     on_stop: str | None = None
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
@@ -76,6 +79,15 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         raise ConfigError(f"config key 'transcription.engine': only 'parakeet' is supported, got {engine!r}")
     providers = _get(d, "transcription.providers", list, ["CPUExecutionProvider"])
     quantization = _get(d, "transcription.quantization", str, DEFAULT_QUANTIZATION)
+    mode = _get(d, "capture.mode", str, "none")
+    if mode not in ("none", "screen"):
+        raise ConfigError(f"config key 'capture.mode': 'none' or 'screen', got {mode!r}")
+    fps = _get(d, "capture.fps", int, 30)
+    if not 1 <= fps <= 60:
+        raise ConfigError(f"config key 'capture.fps': 1-60, got {fps}")
+    codec = _get(d, "capture.codec", str, "hevc")
+    if codec not in ("hevc", "h264"):
+        raise ConfigError(f"config key 'capture.codec': 'hevc' or 'h264', got {codec!r}")
     return Config(
         recordings_dir=Path(rec).expanduser() if rec else paths.default_recordings_dir(),
         computer_audio=_get(d, "sources.computer_audio", bool, True),
@@ -87,6 +99,9 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         quantization=None if quantization == "fp32" else quantization,
         providers=tuple(str(p) for p in providers),
         echo_cancellation=_get(d, "echo_cancellation", bool, False),
+        video=mode == "screen",
+        fps=fps,
+        codec=codec,
         max_recording_hours=float(hours),
         on_stop=_get(d, "on_stop", str, None),
         raw=copy.deepcopy(dict(d)),

@@ -24,6 +24,11 @@ TRANSCRIPT = "transcript.json"
 READABLE_TRANSCRIPT = "transcript.md.txt"
 TRANSCRIPT_LOG = "transcript.log"
 CAPTURE_LOG = "capture.log"
+VIDEO = "video.mkv"
+VIDEO_LOG = "video.log"
+MIXED_VIDEO = "mixed.mp4"
+ALL_FILES = {**TRACK_FILES, "video": VIDEO}
+VIDEO_TEMP = "mixed.tmp.mp4"
 
 NAME_FORMAT = "%Y.%m.%d-%H%M"
 _NAME_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{4}(-\d+)?$")
@@ -93,30 +98,50 @@ def recovered_meta(
     return Meta(
         started=started,
         ended=started + timedelta(seconds=longest),
-        files={t: TRACK_FILES[t] for t in durations},
+        files={t: ALL_FILES[t] for t in durations},
         start_offset_ms={t: offsets_ms.get(t, 0) for t in durations},
-        sources={"computer_audio": "system" in durations, "microphone": "mic" in durations},
+        sources={"computer_audio": "system" in durations, "microphone": "mic" in durations,
+                 "video": "video" in durations},
         recovered=True,
     )
 
 
+_FIRST_FRAME = re.compile(r"^first_frame_wallclock: ([\d.]+)$", re.MULTILINE)
+
+
+def first_frame_wallclock(video_log: str) -> float | None:
+    """Wallclock of the first video frame, from video.log."""
+    m = _FIRST_FRAME.search(video_log)
+    return float(m.group(1)) if m else None
+
+
+def audio_files(meta: Meta) -> dict[str, str]:
+    """The audio tracks of a session (meta.files also lists the video)."""
+    return {t: f for t, f in meta.files.items() if t in TRACK_FILES}
+
+
 class State(Enum):
-    EMPTY = "empty"  # no audio at all
-    NEEDS_RECOVERY = "needs_recovery"  # audio, no meta.json
+    EMPTY = "empty"  # no audio, no video
+    NEEDS_RECOVERY = "needs_recovery"  # media on disk, no meta.json
     NEEDS_MIX = "needs_mix"
+    NEEDS_REMUX = "needs_remux"  # video.mkv, no mixed.mp4
     NEEDS_TRANSCRIPT = "needs_transcript"
     DONE = "done"
 
 
 def classify(names: set[str], transcription_enabled: bool) -> State:
     """State of a session folder from its file listing alone."""
-    if not names & set(TRACK_FILES.values()):
+    has_audio = bool(names & set(TRACK_FILES.values()))
+    has_video = VIDEO in names
+    if not (has_audio or has_video):
         return State.EMPTY
     if META not in names:
         return State.NEEDS_RECOVERY
-    if MIXED_AUDIO not in names:
+    if has_audio and MIXED_AUDIO not in names:
         return State.NEEDS_MIX
-    if transcription_enabled and TRANSCRIPT not in names:
+    if has_video and MIXED_VIDEO not in names:
+        return State.NEEDS_REMUX
+    if has_audio and transcription_enabled and TRANSCRIPT not in names:
         return State.NEEDS_TRANSCRIPT
     return State.DONE
 
@@ -150,9 +175,10 @@ def list_sessions(root: Path) -> list[Path]:
     return sorted(p for p in root.iterdir() if p.is_dir() and is_session_name(p.name))
 
 
-def present_tracks(session_dir: Path) -> dict[str, Path]:
+def present_tracks(session_dir: Path, include_video: bool = False) -> dict[str, Path]:
+    files = ALL_FILES if include_video else TRACK_FILES
     return {
         t: session_dir / f
-        for t, f in TRACK_FILES.items()
+        for t, f in files.items()
         if (session_dir / f).is_file() and (session_dir / f).stat().st_size > 0
     }

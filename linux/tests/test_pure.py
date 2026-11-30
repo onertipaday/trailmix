@@ -61,7 +61,15 @@ def test_config_reads_nested_and_expands_home():
     assert cfg.model.endswith("v2")
 
 
-@pytest.mark.parametrize("bad", [{"sources": {"microphone": "yes"}}, {"max_recording_hours": True},
+def test_config_capture():
+    assert config.from_dict({}).video is False
+    cfg = config.from_dict({"capture": {"mode": "screen", "fps": 15, "codec": "h264"}})
+    assert (cfg.video, cfg.fps, cfg.codec) == (True, 15, "h264")
+
+
+@pytest.mark.parametrize("bad", [{"capture": {"mode": "window"}}, {"capture": {"fps": 0}},
+                                 {"capture": {"codec": "av1"}}, {"capture": {"fps": 30.5}},
+                                 {"sources": {"microphone": "yes"}}, {"max_recording_hours": True},
                                  {"max_recording_hours": -1}, {"transcription": {"engine": "whisper"}}])
 def test_config_rejects(bad):
     with pytest.raises(config.ConfigError):
@@ -140,8 +148,12 @@ Input #1, pulse, from 'alsa_output.usb-headset.monitor':
 def test_input_starts_and_offsets():
     starts = capture.input_starts(FFMPEG_LOG)
     assert starts == {0: 1796042021.339572, 1: 1796042021.452737}
-    assert capture.start_offsets_ms(["mic", "system"], starts) == {"mic": 0, "system": 113}
+    by_track = capture.track_starts(["mic", "system"], starts)
+    assert capture.start_offsets_ms(["mic", "system"], by_track) == {"mic": 0, "system": 113}
     assert capture.start_offsets_ms(["mic"], {}) == {"mic": 0}
+    # video joins the same clock; here it started first
+    with_video = {**by_track, "video": 1796042021.300000}
+    assert capture.start_offsets_ms(["mic", "system", "video"], with_video) == {"mic": 40, "system": 153, "video": 0}
 
 
 def test_record_command_maps_each_input_to_its_file(tmp_path):
@@ -219,3 +231,70 @@ def test_echo_inputs_on_selects_by_sink():
     assert echo.inputs_on(inputs, sinks, "headset") == ["7"]
     assert echo.inputs_on(inputs, sinks, "trailmix_ec_sink") == ["9"]
     assert echo.inputs_on(inputs, sinks, "missing") == []
+
+
+# --- video ----------------------------------------------------------------------
+
+
+def test_classify_with_video():
+    base = {"meta.json", "video.mkv"}
+    assert session.classify({"video.mkv"}, True) is session.State.NEEDS_RECOVERY
+    assert session.classify(base, True) is session.State.NEEDS_REMUX  # video only: no mix, no transcript
+    assert session.classify(base | {"mixed.mp4"}, True) is session.State.DONE
+    audio = base | {"mic.ogg"}
+    assert session.classify(audio, True) is session.State.NEEDS_MIX
+    assert session.classify(audio | {"mixed.m4a"}, True) is session.State.NEEDS_REMUX
+    assert session.classify(audio | {"mixed.m4a", "mixed.mp4"}, True) is session.State.NEEDS_TRANSCRIPT
+
+
+def test_audio_files_excludes_video():
+    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    m = session.Meta(t, t, {"mic": "mic.ogg", "video": "video.mkv"}, {}, {})
+    assert session.audio_files(m) == {"mic": "mic.ogg"}
+
+
+def test_first_frame_wallclock():
+    log = "encoder: vah265enc (hevc), 30 fps\nfirst_frame_wallclock: 1796045561.319050\n"
+    assert session.first_frame_wallclock(log) == 1796045561.31905
+    assert session.first_frame_wallclock("encoder: x\n") is None
+
+
+def test_remux_command(tmp_path):
+    v, a, o = tmp_path / "video.mkv", tmp_path / "mixed.m4a", tmp_path / "o.mp4"
+    cmd = mixdown.remux_command(v, 250, "hevc", a, o)
+    assert cmd[cmd.index("-itsoffset") + 1] == "0.250"
+    assert cmd.index("-itsoffset") < cmd.index(str(v))  # applies to the video input only
+    assert cmd[cmd.index("-tag:v") + 1] == "hvc1" and "1:a:0" in cmd
+    plain = mixdown.remux_command(v, 0, "h264", None, o)
+    assert "-itsoffset" not in plain and "-tag:v" not in plain and "1:a:0" not in plain
+
+
+# --- portal / failed starts -----------------------------------------------------
+
+
+def test_portal_request_path():
+    from trailmix import portal
+
+    assert portal.request_path(":1.604", "trailmix_ab") == "/org/freedesktop/portal/desktop/request/1_604/trailmix_ab"
+
+
+def test_portal_bus_is_kept_alive():
+    """Regression: Gio holds the shared bus weakly; a dropped connection made the
+    portal close the ScreenCast session milliseconds after Start."""
+    from trailmix import portal
+
+    assert portal._bus.cache_info().maxsize is None  # functools.cache: one held reference
+
+
+def test_failed_start_removes_only_media_free_folder(tmp_path):
+    empty = tmp_path / "a"
+    empty.mkdir()
+    (empty / "video.mkv").write_bytes(b"")
+    (empty / "video.log").write_text("encoder: x\n")
+    recording._remove_if_no_media(empty)
+    assert not empty.exists()
+    kept = tmp_path / "b"
+    kept.mkdir()
+    (kept / "mic.ogg").write_bytes(b"OggS")
+    recording._remove_if_no_media(kept)
+    assert (kept / "mic.ogg").exists()

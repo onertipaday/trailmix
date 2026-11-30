@@ -22,13 +22,18 @@ StatusFn = Callable[[str], None]
 
 
 def recover_meta(session_dir: Path) -> session.Meta:
-    tracks = session.present_tracks(session_dir)
+    tracks = session.present_tracks(session_dir, include_video=True)
     durations = {t: mixdown.probe_duration(p) for t, p in tracks.items()}
+    starts: dict[str, float] = {}
     log_path = session_dir / session.CAPTURE_LOG
-    offsets: dict[str, int] = {}
     if log_path.is_file():
         order = [t for t in ("mic", "system") if t in tracks]  # same order record_command uses
-        offsets = capture.start_offsets_ms(order, capture.input_starts(log_path.read_text()))
+        starts = capture.track_starts(order, capture.input_starts(log_path.read_text()))
+    video_log = session_dir / session.VIDEO_LOG
+    if "video" in tracks and video_log.is_file():
+        if (first := session.first_frame_wallclock(video_log.read_text())) is not None:
+            starts["video"] = first
+    offsets = capture.start_offsets_ms(list(tracks), starts)
     try:
         started = datetime.strptime(session_dir.name[:15], session.NAME_FORMAT).astimezone()
     except ValueError:
@@ -41,7 +46,7 @@ def recover_meta(session_dir: Path) -> session.Meta:
 
 def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recognizer, model: str) -> int:
     per_track: dict[str, list[transcript.Segment]] = {}
-    for track, fname in meta.files.items():
+    for track, fname in session.audio_files(meta).items():
         path = session_dir / fname
         if not path.is_file():
             session_log(session_dir, f"skipping missing track {fname}")
@@ -76,17 +81,22 @@ def finish(session_dir: Path, cfg: Config, get_engine: Callable[[], engine.Recog
     names = set(os.listdir(session_dir))
     state = session.classify(names, cfg.transcription_enabled)
     if state is session.State.EMPTY:
-        session_log(session_dir, "no audio on disk; nothing to do")
+        session_log(session_dir, "no audio or video on disk; nothing to do")
         if cfg.on_stop:
             run_hook(cfg.on_stop, session_dir)
         return
     meta = recover_meta(session_dir) if state is session.State.NEEDS_RECOVERY else session.read_meta(session_dir)
-    if not (session_dir / session.MIXED_AUDIO).exists():
+    has_audio = bool(session.audio_files(meta))
+    if has_audio and not (session_dir / session.MIXED_AUDIO).exists():
         status("Mixing…")
         mixdown.mix_session(session_dir, meta)
         session_log(session_dir, f"wrote {session.MIXED_AUDIO}")
+    if (session_dir / session.VIDEO).is_file() and not (session_dir / session.MIXED_VIDEO).exists():
+        status("Building video…")
+        mixdown.remux_video(session_dir, meta)
+        session_log(session_dir, f"wrote {session.MIXED_VIDEO}")
     transcribed = False
-    if cfg.transcription_enabled and not (session_dir / session.TRANSCRIPT).exists():
+    if has_audio and cfg.transcription_enabled and not (session_dir / session.TRANSCRIPT).exists():
         status("Loading model…")
         recognize = get_engine()
         status(f"Transcribing {session_dir.name}…")

@@ -75,8 +75,25 @@ def run(cfg: Config) -> list[Check]:
                      f"left over from a crash: module {', '.join(ids)}" if ids else
                      ("enabled" if cfg.echo_cancellation else "off"))
 
+    def screencast() -> Check:
+        from trailmix import portal
+
+        v = portal.version()
+        r = portal.load_remembered()
+        chosen = f"remembered {r.label}" if r else "nothing chosen yet (picker on first use)"
+        return Check("screen capture portal", v >= 4, f"ScreenCast v{v}; {chosen}"
+                     + ("" if v >= 4 else " (v4+ needed to remember the choice)"))
+
+    def encoder() -> Check:
+        from trailmix import video
+
+        enc = video.pick_encoder(cfg.codec)
+        fallback = "" if enc.codec == cfg.codec else f" (no working {cfg.codec} encoder; falls back)"
+        return Check("video encoder", True, f"{enc.element}: {enc.codec}{fallback}")
+
+    video_checks = [("screen capture portal", screencast), ("video encoder", encoder)]
     return [_safe(n, f) for n, f in [
         ("tools", tools), ("ffmpeg libopus", opus), ("audio server", server), ("microphone", mic),
         ("computer audio", system), ("recordings folder", folder), ("transcription model", model),
-        ("echo canceller", stale_echo),
+        ("echo canceller", stale_echo), *video_checks,
     ]]

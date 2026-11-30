@@ -68,12 +68,18 @@ def input_starts(ffmpeg_log: str) -> dict[int, float]:
     return {int(i): float(t) for i, t in _INPUT_START.findall(ffmpeg_log)}
 
 
-def start_offsets_ms(tracks: Sequence[str], starts: dict[int, float]) -> dict[str, int]:
-    """Offsets relative to the earliest input. Missing inputs default to 0."""
+def track_starts(tracks: Sequence[str], starts_by_input: dict[int, float]) -> dict[str, float]:
+    """Input index -> track name, for inputs ffmpeg reported a start for."""
+    return {t: starts_by_input[i] for i, t in enumerate(tracks) if i in starts_by_input}
+
+
+def start_offsets_ms(tracks: Sequence[str], starts: dict[str, float]) -> dict[str, int]:
+    """Offset of each track from the earliest start (audio and video share one
+    wallclock). Tracks with no known start default to 0."""
     if not starts:
         return {t: 0 for t in tracks}
     first = min(starts.values())
-    return {t: round((starts[i] - first) * 1000) if i in starts else 0 for i, t in enumerate(tracks)}
+    return {t: round((starts[t] - first) * 1000) if t in starts else 0 for t in tracks}
 
 
 # --- I/O ---------------------------------------------------------------------
@@ -133,8 +139,9 @@ class Recorder:
     def running(self) -> bool:
         return self.proc.poll() is None
 
-    def offsets_ms(self) -> dict[str, int]:
-        return start_offsets_ms([s.track for s in self.sources], input_starts(self.log_path.read_text()))
+    def starts(self) -> dict[str, float]:
+        """Track -> wallclock time its input opened."""
+        return track_starts([s.track for s in self.sources], input_starts(self.log_path.read_text()))
 
     def stop(self, timeout: float = 15.0) -> int:
         """SIGINT lets ffmpeg flush and close the files; kill only if it hangs."""

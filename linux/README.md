@@ -1,6 +1,6 @@
 # trailmix for Linux
 
-A Linux port of [trailmix](https://github.com/stephenturner/trailmix): record a meeting's microphone and computer audio as separate tracks, mix them, and write a transcript tagged `Mic` / `System`, entirely on-device. A tray icon is the whole UI.
+A Linux port of [trailmix](https://github.com/stephenturner/trailmix): record a meeting's microphone and computer audio as separate tracks (and optionally a screen or window), mix them, and write a transcript tagged `Mic` / `System`, entirely on-device. A tray icon is the whole UI.
 
 The macOS original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of which exist on Linux, so this is a rewrite in Python on the Linux equivalents. It keeps the session layout, `meta.json` / `transcript.json` schemas, config keys, crash recovery and the `on_stop` hook.
 
@@ -10,10 +10,9 @@ The macOS original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none
 | AVAudioEngine mic + voice processing | PulseAudio source via ffmpeg; optional `module-echo-cancel` (WebRTC) |
 | CAF tracks (survive `kill -9`) | Ogg/Opus tracks (same property: no index to finalize) |
 | FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** int8 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
+| ScreenCaptureKit video, `SCRecordingOutput` | xdg-desktop-portal ScreenCast (GNOME's picker) → PipeWire → GStreamer, HEVC on VA-API/NVENC |
 | NSStatusItem menu bar | AyatanaAppIndicator3 tray (GTK 3) |
 | `~/Library/Logs/trailmix.log` | `~/.local/state/trailmix/trailmix.log` |
-
-**Not ported yet:** screen/window video (`mixed.mp4`). On Wayland that needs the xdg-desktop-portal ScreenCast picker; audio, transcript and tray come first.
 
 ## Requirements
 
@@ -21,6 +20,7 @@ Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14.
 
 - PipeWire with `pipewire-pulseaudio` (or PulseAudio), `pactl`
 - `ffmpeg` with libopus (`ffmpeg -encoders | grep opus`)
+- For video: `xdg-desktop-portal` with a ScreenCast backend (GNOME: `xdg-desktop-portal-gnome`), GStreamer 1.22+ with `pipewiresrc` and an H.265/H.264 encoder (`gstreamer1-plugins-bad-free` for VA-API `vah265enc`; `nvh265enc` for NVIDIA; `x264enc` as the software fallback)
 - `python3-gobject` and `libayatana-appindicator-gtk3`
 - GNOME needs the AppIndicator extension (`gnome-shell-extension-appindicator`, enabled by default on Fedora) to show tray icons
 - [`uv`](https://docs.astral.sh/uv/)
@@ -48,6 +48,7 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 
 - **Start / Stop recording.** Sources are locked while recording.
 - **Computer audio / Microphone** toggle independently and are saved to the config.
+- **Video capture**: *None* or a screen/window. GNOME's own picker chooses which; trailmix never sees the window list. The choice is remembered (portal restore token), so later recordings start without the picker; *Choose screen or window…* picks again. A remembered window can't be restored once its app has restarted, and then the picker comes back.
 - **Stop after**: presets, *Custom…* (`70`, `70m`, `1:10`, `1h10m`; a bare number is minutes). The value is the recording's *total* length. While recording, *Add 15 minutes* / *Add 1 hour* push the end back. The remaining time shows next to the icon, with a notification 5 minutes before the end. Even with no limit, recordings stop after `max_recording_hours` (8 by default; an explicit *Add…* lifts it).
 - **Open / Change recordings folder…**
 - **Download transcription model** appears only while the model is not cached.
@@ -59,6 +60,8 @@ After stopping, the tracks are mixed, then transcribed in a serial background qu
 ```sh
 trailmix record --stop-after 90s     # Ctrl-C stops early; then mixes and transcribes
 trailmix record --no-mic --out /tmp/scratch
+trailmix record --video --stop-after 30m   # with the screen/window (picker on first use)
+trailmix choose-video                # pick the screen or window to record (remembered)
 trailmix process                     # finish every pending session
 trailmix process ~/Trailmix/2026.11.30-1415
 trailmix doctor
@@ -81,11 +84,16 @@ Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.l
 | `transcript.json` | segments with `speaker` (`mic`/`system`), `start_ms`, `end_ms`, `text`; written last, so its presence means "done" |
 | `transcript.log` | what happened during processing |
 | `meta.json` | `started`, `ended`, `duration_seconds`, `files`, `start_offset_ms`, `sources` (`recovered: true` if rebuilt after a crash) |
+| `video.mkv` | the screen or window as recorded (HEVC, or H.264 when no HEVC encoder works); readable after a crash |
+| `mixed.mp4` | `video.mkv` + `mixed.m4a`, streams copied (no re-encode), video placed at its offset; HEVC tagged `hvc1` |
 | `capture.log` | ffmpeg's log; the per-track start times are read from it |
+| `video.log` | encoder used and the wallclock time of the first video frame |
 
-**Offsets.** Both sources are captured by one ffmpeg process, which stamps each input with the wallclock time it opened (typically 50-120 ms apart). Those differences are stored as `start_offset_ms` and applied in the mix and the transcript.
+**Offsets.** Both audio sources are captured by one ffmpeg process, which stamps each input with the wallclock time it opened (typically 50-120 ms apart); the video pipeline stamps its first frame on the same clock. The differences are stored as `start_offset_ms` (relative to whichever track started first) and applied in the mix, the video and the transcript.
 
-**Crashes.** Ogg is written page by page (flushed at least every second), so the tracks survive `kill -9` or a power loss. If trailmix itself is killed, the kernel sends ffmpeg SIGINT (`PR_SET_PDEATHSIG`), and ffmpeg closes the files cleanly instead of recording forever. On next launch the session gets a rebuilt `meta.json` (offsets recovered from `capture.log`), a mix and a transcript.
+**Video.** The portal hands trailmix a PipeWire stream of the chosen monitor or window (cursor drawn in). GStreamer converts it to the configured frame rate and encodes it with the first encoder that works at runtime: `vah265enc` (Intel/AMD VA-API, leaves a discrete GPU idle), then `nvh265enc`, then the H.264 equivalents, then `x264enc` in software. There is no red capture outline as on macOS: Wayland doesn't let an app draw over other apps' windows. GNOME shows its own screen-sharing indicator in the top bar instead. Computer audio is always the whole output device, whatever the video shows.
+
+**Crashes.** Ogg and Matroska are both written incrementally (flushed at least every second), so the tracks survive `kill -9` or a power loss. If trailmix itself is killed, the kernel sends ffmpeg SIGINT (`PR_SET_PDEATHSIG`), and ffmpeg closes the files cleanly instead of recording forever. The video pipeline lives inside trailmix and ends with it; the portal session closes with trailmix's D-Bus connection. On next launch the session gets a rebuilt `meta.json` (offsets recovered from `capture.log` and `video.log`), a mix, `mixed.mp4` and a transcript.
 
 ### What "computer audio" captures
 
@@ -111,6 +119,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
     "quantization": "int8",
     "providers": ["CPUExecutionProvider"]
   },
+  "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
   "echo_cancellation": false,
   "max_recording_hours": 8,
   "on_stop": "my-hook"
@@ -122,12 +131,14 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 - `transcription.quantization`: `"int8"` (default, ~0.64 GB) or `"fp32"` (full precision; ~2.4 GB download measured for v2). On synthetic English and Italian test sentences v3 int8 was word-accurate; check it on your own audio if accuracy matters more than size.
 - `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this: once loaded (a few seconds for v3 int8; longer the first time, while it is read from disk), a 25 s session transcribes in a few seconds on a laptop CPU. v3 int8 peaked at ~1.2 GB of RAM in a test run.
 - `on_stop`: command run with the session folder as its last argument, after the transcript is written (or after the mix if transcription is off).
+- `capture.mode`: `none` or `screen`. Which screen or window is not config: it is the portal's remembered choice (`~/.local/state/trailmix/screencast.json`).
+- `capture.fps`: 1-60, default 30. `capture.codec`: `hevc` (default; about half the size of H.264, but some players, e.g. Windows without the HEVC extension, can't open it) or `h264`.
 - `max_recording_hours`: `0` removes the backstop.
 
 ## Development
 
 ```sh
-make test          # 46 tests: pure functions + real-ffmpeg mix/recovery on synthetic tones, ~1 s
+make test          # 62 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```
