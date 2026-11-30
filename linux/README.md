@@ -9,7 +9,7 @@ The macOS original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none
 | ScreenCaptureKit system audio | PipeWire/PulseAudio monitor of the output sink, via ffmpeg |
 | AVAudioEngine mic + voice processing | PulseAudio source via ffmpeg; optional `module-echo-cancel` (WebRTC) |
 | CAF tracks (survive `kill -9`) | Ogg/Opus tracks (same property: no index to finalize) |
-| FluidAudio Parakeet TDT v2 (Core ML) | Parakeet TDT v2 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD |
+| FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** int8 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
 | NSStatusItem menu bar | AyatanaAppIndicator3 tray (GTK 3) |
 | `~/Library/Logs/trailmix.log` | `~/.local/state/trailmix/trailmix.log` |
 
@@ -35,12 +35,12 @@ git clone -b linux https://github.com/onertipaday/trailmix.git
 cd trailmix/linux
 make test               # creates .venv (system Python + system PyGObject) and runs the suite
 make doctor             # checks tools, audio devices, folder, model
-uv run trailmix download-model   # Parakeet + VAD into ~/.cache/huggingface, once (~2.4 GB fp32, ~0.63 GB int8)
+uv run trailmix download-model   # Parakeet v3 int8 + VAD into ~/.cache/huggingface, once (~0.64 GB)
 make install            # ~/.local/bin/trailmix + app-grid entry
 make autostart          # optional: start at login
 ```
 
-The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. Run `make clean && make test` after a major distro Python upgrade.
+The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. That is the usual arrangement for GTK apps, and it ties the venv to the system Python's minor version: after a Fedora upgrade that moves `/usr/bin/python3` to a new minor version (say 3.14 to 3.15), the installed `trailmix` stops starting until you run `make install` (or `make venv`) again in this folder. The Makefile notices the version change and rebuilds the venv by itself.
 
 ## Use
 
@@ -107,8 +107,8 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
   "transcription": {
     "enabled": true,
     "engine": "parakeet",
-    "model": "nemo-parakeet-tdt-0.6b-v2",
-    "quantization": null,
+    "model": "nemo-parakeet-tdt-0.6b-v3",
+    "quantization": "int8",
     "providers": ["CPUExecutionProvider"]
   },
   "echo_cancellation": false,
@@ -118,16 +118,16 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 ```
 
 - `audio.mic_source` / `audio.system_sink`: PulseAudio names (`pactl list short sources|sinks`); `null` follows the current defaults at the moment recording starts.
-- `transcription.model`: any onnx-asr model id. `nemo-parakeet-tdt-0.6b-v3` is the multilingual Parakeet (European languages, Italian included); v2 is English only.
-- `transcription.quantization`: `"int8"` cuts the download from ~2.4 GB to ~0.63 GB and runs faster on CPU; check the accuracy on your own audio.
-- `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this (a 25 s session transcribes in ~5 s on a laptop CPU, once the model is loaded).
+- `transcription.model`: any onnx-asr model id. The default `nemo-parakeet-tdt-0.6b-v3` is multilingual (European languages, Italian included) and detects the language per segment; `nemo-parakeet-tdt-0.6b-v2` is the English-only model upstream uses.
+- `transcription.quantization`: `"int8"` (default, ~0.64 GB) or `"fp32"` (full precision; ~2.4 GB download measured for v2). On synthetic English and Italian test sentences v3 int8 was word-accurate; check it on your own audio if accuracy matters more than size.
+- `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this: once loaded (a few seconds for v3 int8; longer the first time, while it is read from disk), a 25 s session transcribes in a few seconds on a laptop CPU. v3 int8 peaked at ~1.2 GB of RAM in a test run.
 - `on_stop`: command run with the session folder as its last argument, after the transcript is written (or after the mix if transcription is off).
 - `max_recording_hours`: `0` removes the backstop.
 
 ## Development
 
 ```sh
-make test          # 45 tests: pure functions + real-ffmpeg mix/recovery on synthetic tones, ~1 s
+make test          # 46 tests: pure functions + real-ffmpeg mix/recovery on synthetic tones, ~1 s
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```

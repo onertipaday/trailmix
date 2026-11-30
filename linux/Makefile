@@ -7,13 +7,21 @@ BIN_DIR       ?= $(HOME)/.local/bin
 APPS_DIR      ?= $(HOME)/.local/share/applications
 AUTOSTART_DIR ?= $(HOME)/.config/autostart
 HERE          := $(abspath .)
+# e.g. python3.14: a venv only works with the Python minor version it was built on.
+PY_NAME       := $(notdir $(realpath $(SYSTEM_PYTHON)))
 
-.PHONY: venv test install uninstall autostart doctor run record clean
+.PHONY: check-python venv test install uninstall autostart doctor run record clean
 
 $(VENV)/pyvenv.cfg:
 	uv venv --python $(SYSTEM_PYTHON) --system-site-packages $(VENV)
 
-venv: $(VENV)/pyvenv.cfg
+# After a Fedora upgrade moves the system Python to a new minor version, the
+# old venv (and the system PyGObject it borrows) no longer matches: rebuild it.
+check-python:
+	@if [ -d $(VENV) ] && [ ! -d $(VENV)/lib/$(PY_NAME) ]; then \
+		echo "system Python is now $(PY_NAME); rebuilding $(VENV)"; rm -rf $(VENV); fi
+
+venv: check-python $(VENV)/pyvenv.cfg
 	uv sync --frozen
 
 test: venv

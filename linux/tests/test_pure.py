@@ -45,14 +45,20 @@ def test_config_defaults():
     assert cfg.microphone and cfg.computer_audio and cfg.transcription_enabled
     assert not cfg.echo_cancellation
     assert cfg.max_recording_hours == 8
+    assert cfg.model == "nemo-parakeet-tdt-0.6b-v3" and cfg.quantization == "int8"
+
+
+def test_config_fp32_means_no_quantization():
+    assert config.from_dict({"transcription": {"quantization": "fp32"}}).quantization is None
+    assert config.from_dict({"transcription": {"quantization": None}}).quantization == "int8"
 
 
 def test_config_reads_nested_and_expands_home():
     cfg = config.from_dict({"recordings_dir": "~/x", "sources": {"microphone": False},
-                            "transcription": {"model": "nemo-parakeet-tdt-0.6b-v3"}})
+                            "transcription": {"model": "nemo-parakeet-tdt-0.6b-v2"}})
     assert cfg.recordings_dir == Path.home() / "x"
     assert cfg.microphone is False
-    assert cfg.model.endswith("v3")
+    assert cfg.model.endswith("v2")
 
 
 @pytest.mark.parametrize("bad", [{"sources": {"microphone": "yes"}}, {"max_recording_hours": True},

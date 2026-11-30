@@ -15,7 +15,9 @@ from typing import Any
 
 from trailmix import paths
 
-DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
+# Multilingual (Italian included) and int8: ~0.64 GB instead of v2 fp32's ~2.4 GB.
+DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v3"
+DEFAULT_QUANTIZATION = "int8"
 
 
 @dataclass(frozen=True)
@@ -27,7 +29,7 @@ class Config:
     system_sink: str | None = None  # sink whose monitor is "computer audio"; None = default
     transcription_enabled: bool = True
     model: str = DEFAULT_MODEL
-    quantization: str | None = None
+    quantization: str | None = DEFAULT_QUANTIZATION  # None = full precision (fp32)
     providers: tuple[str, ...] = ("CPUExecutionProvider",)
     echo_cancellation: bool = False
     max_recording_hours: float = 8.0
@@ -73,6 +75,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
     if engine != "parakeet":
         raise ConfigError(f"config key 'transcription.engine': only 'parakeet' is supported, got {engine!r}")
     providers = _get(d, "transcription.providers", list, ["CPUExecutionProvider"])
+    quantization = _get(d, "transcription.quantization", str, DEFAULT_QUANTIZATION)
     return Config(
         recordings_dir=Path(rec).expanduser() if rec else paths.default_recordings_dir(),
         computer_audio=_get(d, "sources.computer_audio", bool, True),
@@ -81,7 +84,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         system_sink=_get(d, "audio.system_sink", str, None),
         transcription_enabled=_get(d, "transcription.enabled", bool, True),
         model=_get(d, "transcription.model", str, DEFAULT_MODEL),
-        quantization=_get(d, "transcription.quantization", str, None),
+        quantization=None if quantization == "fp32" else quantization,
         providers=tuple(str(p) for p in providers),
         echo_cancellation=_get(d, "echo_cancellation", bool, False),
         max_recording_hours=float(hours),
