@@ -1,5 +1,7 @@
 # trailmix
 
+> **Linux:** this fork's `linux` branch has a Linux port (PipeWire audio, Parakeet ONNX transcription, tray icon) in [`linux/`](linux/README.md). Everything below describes the macOS original.
+
 Record and transcribe meetings and webinars on-device.
 
 Trailmix is a minimal, fully local macOS recorder + transcriber. Pick your sources from the menu bar (computer audio, microphone, and optionally a window or a whole display), then record. Trailmix records separate audio tracks, writes out a transcript tagged with who's speaking, and combines audio and video capture into a single MP4 file (and a combined audio-only M4A). Nothing ever leaves the machine. One Swift executable, a menu-bar tray, no window.

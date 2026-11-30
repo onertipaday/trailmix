@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=trailmix
+Comment=Record and transcribe meetings on-device
+Exec=@BIN@ tray
+Icon=audio-input-microphone
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;
+X-GNOME-Autostart-enabled=true

@@ -1,0 +1,158 @@
+"""Session folder layout, meta.json, and what state a folder on disk is in.
+
+The filesystem is the queue, as upstream: a session with meta.json but no
+transcript.json is pending; one with audio but no meta.json never stopped
+cleanly and is recovered.
+"""
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+MIC = "mic.ogg"
+SYSTEM = "system.ogg"
+TRACK_FILES = {"mic": MIC, "system": SYSTEM}
+MIXED_AUDIO = "mixed.m4a"
+MIX_TEMP = "mix.tmp.m4a"
+META = "meta.json"
+TRANSCRIPT = "transcript.json"
+READABLE_TRANSCRIPT = "transcript.md.txt"
+TRANSCRIPT_LOG = "transcript.log"
+CAPTURE_LOG = "capture.log"
+
+NAME_FORMAT = "%Y.%m.%d-%H%M"
+_NAME_RE = re.compile(r"^\d{4}\.\d{2}\.\d{2}-\d{4}(-\d+)?$")
+
+
+def session_name(start: datetime, taken: set[str]) -> str:
+    """`2026.11.30-1415`, with `-2`, `-3`... if that minute already has a session."""
+    base = start.strftime(NAME_FORMAT)
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}-{n}" in taken:
+        n += 1
+    return f"{base}-{n}"
+
+
+def is_session_name(name: str) -> bool:
+    return bool(_NAME_RE.match(name))
+
+
+@dataclass(frozen=True)
+class Meta:
+    started: datetime
+    ended: datetime
+    files: dict[str, str]  # track -> filename
+    start_offset_ms: dict[str, int]
+    sources: dict[str, bool]
+    recovered: bool = False
+
+    @property
+    def duration_seconds(self) -> int:
+        return int((self.ended - self.started).total_seconds())
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "started": self.started.isoformat(timespec="seconds"),
+            "ended": self.ended.isoformat(timespec="seconds"),
+            "duration_seconds": self.duration_seconds,
+            "files": dict(self.files),
+            "start_offset_ms": dict(self.start_offset_ms),
+            "sources": dict(self.sources),
+        }
+        if self.recovered:
+            d["recovered"] = True
+        return d
+
+
+def meta_from_dict(d: dict[str, Any]) -> Meta:
+    try:
+        return Meta(
+            started=datetime.fromisoformat(d["started"]),
+            ended=datetime.fromisoformat(d["ended"]),
+            files={str(k): str(v) for k, v in d["files"].items()},
+            start_offset_ms={str(k): int(v) for k, v in d.get("start_offset_ms", {}).items()},
+            sources={str(k): bool(v) for k, v in d.get("sources", {}).items()},
+            recovered=bool(d.get("recovered", False)),
+        )
+    except (KeyError, TypeError, ValueError, AttributeError) as e:
+        raise ValueError(f"meta.json malformed: {e}") from e
+
+
+def recovered_meta(
+    started: datetime, durations: dict[str, float], offsets_ms: dict[str, int]
+) -> Meta:
+    """Meta for a session killed before it wrote one, from what is on disk."""
+    longest = max(durations.values(), default=0.0)
+    return Meta(
+        started=started,
+        ended=started + timedelta(seconds=longest),
+        files={t: TRACK_FILES[t] for t in durations},
+        start_offset_ms={t: offsets_ms.get(t, 0) for t in durations},
+        sources={"computer_audio": "system" in durations, "microphone": "mic" in durations},
+        recovered=True,
+    )
+
+
+class State(Enum):
+    EMPTY = "empty"  # no audio at all
+    NEEDS_RECOVERY = "needs_recovery"  # audio, no meta.json
+    NEEDS_MIX = "needs_mix"
+    NEEDS_TRANSCRIPT = "needs_transcript"
+    DONE = "done"
+
+
+def classify(names: set[str], transcription_enabled: bool) -> State:
+    """State of a session folder from its file listing alone."""
+    if not names & set(TRACK_FILES.values()):
+        return State.EMPTY
+    if META not in names:
+        return State.NEEDS_RECOVERY
+    if MIXED_AUDIO not in names:
+        return State.NEEDS_MIX
+    if transcription_enabled and TRANSCRIPT not in names:
+        return State.NEEDS_TRANSCRIPT
+    return State.DONE
+
+
+# --- I/O ---------------------------------------------------------------------
+
+
+def read_meta(session_dir: Path) -> Meta:
+    path = session_dir / META
+    try:
+        return meta_from_dict(json.loads(path.read_text()))
+    except (OSError, json.JSONDecodeError, ValueError) as e:
+        raise ValueError(f"{path}: {e}") from e
+
+
+def write_json_atomic(path: Path, data: Any) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    os.replace(tmp, path)
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def list_sessions(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return sorted(p for p in root.iterdir() if p.is_dir() and is_session_name(p.name))
+
+
+def present_tracks(session_dir: Path) -> dict[str, Path]:
+    return {
+        t: session_dir / f
+        for t, f in TRACK_FILES.items()
+        if (session_dir / f).is_file() and (session_dir / f).stat().st_size > 0
+    }

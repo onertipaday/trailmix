@@ -1,0 +1,215 @@
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from trailmix import capture, config, duration, mixdown, recording, session, transcript
+from trailmix.cli import levels
+
+# --- duration ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,seconds",
+    [("70", 4200), ("70m", 4200), ("1:10", 4200), ("1h10m", 4200), ("90s", 90),
+     ("1h", 3600), ("1:10:30", 4230), ("1h10m30s", 4230), (" 2H ", 7200)],
+)
+def test_parse_duration(text, seconds):
+    assert duration.parse_duration(text) == seconds
+
+
+@pytest.mark.parametrize("text", ["", "abc", "1:70", "h", "0", "-5", "1.5h"])
+def test_parse_duration_rejects(text):
+    with pytest.raises(ValueError):
+        duration.parse_duration(text)
+
+
+def test_parse_duration_cap():
+    with pytest.raises(ValueError, match="8 hours"):
+        duration.parse_duration("9h")
+    assert duration.parse_duration("8h") == 8 * 3600
+
+
+def test_describe_and_clock():
+    assert duration.describe(4200) == "1 hour 10 minutes"
+    assert duration.describe(61) == "1 minute 1 second"
+    assert duration.clock(4200) == "1:10:00"
+    assert duration.clock(75) == "1:15"
+
+
+# --- config --------------------------------------------------------------------
+
+
+def test_config_defaults():
+    cfg = config.from_dict({})
+    assert cfg.microphone and cfg.computer_audio and cfg.transcription_enabled
+    assert not cfg.echo_cancellation
+    assert cfg.max_recording_hours == 8
+
+
+def test_config_reads_nested_and_expands_home():
+    cfg = config.from_dict({"recordings_dir": "~/x", "sources": {"microphone": False},
+                            "transcription": {"model": "nemo-parakeet-tdt-0.6b-v3"}})
+    assert cfg.recordings_dir == Path.home() / "x"
+    assert cfg.microphone is False
+    assert cfg.model.endswith("v3")
+
+
+@pytest.mark.parametrize("bad", [{"sources": {"microphone": "yes"}}, {"max_recording_hours": True},
+                                 {"max_recording_hours": -1}, {"transcription": {"engine": "whisper"}}])
+def test_config_rejects(bad):
+    with pytest.raises(config.ConfigError):
+        config.from_dict(bad)
+
+
+def test_patched_preserves_unrelated_keys_and_does_not_mutate():
+    raw = {"sources": {"microphone": True, "computer_audio": True}, "custom": 1}
+    out = config.patched(raw, {"sources.microphone": False, "audio.mic_source": "x"})
+    assert out == {"sources": {"microphone": False, "computer_audio": True}, "custom": 1,
+                   "audio": {"mic_source": "x"}}
+    assert raw["sources"]["microphone"] is True
+
+
+def test_config_save_roundtrip(tmp_path):
+    p = tmp_path / "c" / "config.json"
+    cfg = config.save({"sources": {"microphone": False}, "mine": "kept"}, p)
+    again = config.load(p)
+    assert again == cfg and again.raw["mine"] == "kept"
+
+
+# --- session -------------------------------------------------------------------
+
+
+def test_session_name_collision():
+    t = datetime(2026, 11, 30, 14, 15)
+    assert session.session_name(t, set()) == "2026.11.30-1415"
+    assert session.session_name(t, {"2026.11.30-1415", "2026.11.30-1415-2"}) == "2026.11.30-1415-3"
+    assert session.is_session_name("2026.11.30-1415-3")
+    assert not session.is_session_name("notes")
+
+
+@pytest.mark.parametrize(
+    "names,enabled,state",
+    [(set(), True, session.State.EMPTY),
+     ({"mic.ogg"}, True, session.State.NEEDS_RECOVERY),
+     ({"mic.ogg", "meta.json"}, True, session.State.NEEDS_MIX),
+     ({"mic.ogg", "meta.json", "mixed.m4a"}, True, session.State.NEEDS_TRANSCRIPT),
+     ({"mic.ogg", "meta.json", "mixed.m4a"}, False, session.State.DONE),
+     # readable transcript without the JSON marker is not done
+     ({"mic.ogg", "meta.json", "mixed.m4a", "transcript.md.txt"}, True, session.State.NEEDS_TRANSCRIPT),
+     ({"system.ogg", "meta.json", "mixed.m4a", "transcript.json"}, True, session.State.DONE)],
+)
+def test_classify(names, enabled, state):
+    assert session.classify(names, enabled) is state
+
+
+def test_meta_roundtrip_and_recovered():
+    tz = timezone.utc
+    m = session.Meta(datetime(2026, 1, 1, tzinfo=tz), datetime(2026, 1, 1, 0, 1, 5, tzinfo=tz),
+                     {"mic": "mic.ogg"}, {"mic": 0}, {"microphone": True, "computer_audio": False})
+    d = m.to_dict()
+    assert d["duration_seconds"] == 65 and "recovered" not in d
+    assert session.meta_from_dict(d) == m
+    r = session.recovered_meta(m.started, {"mic": 10.0, "system": 12.5}, {"system": 113})
+    assert r.recovered and r.start_offset_ms == {"mic": 0, "system": 113}
+    assert r.ended - r.started == timedelta(seconds=12.5)
+
+
+def test_meta_malformed():
+    with pytest.raises(ValueError):
+        session.meta_from_dict({"started": "x"})
+
+
+# --- capture -------------------------------------------------------------------
+
+FFMPEG_LOG = """\
+Input #0, pulse, from 'alsa_input.usb-mic':
+  Duration: N/A, start: 1796042021.339572, bitrate: 1536 kb/s
+  Stream #0:0: Audio: pcm_s16le, 48000 Hz, stereo, s16, 1536 kb/s, start 1796042021.339572
+Input #1, pulse, from 'alsa_output.usb-headset.monitor':
+  Duration: N/A, start: 1796042021.452737, bitrate: 1536 kb/s
+"""
+
+
+def test_input_starts_and_offsets():
+    starts = capture.input_starts(FFMPEG_LOG)
+    assert starts == {0: 1796042021.339572, 1: 1796042021.452737}
+    assert capture.start_offsets_ms(["mic", "system"], starts) == {"mic": 0, "system": 113}
+    assert capture.start_offsets_ms(["mic"], {}) == {"mic": 0}
+
+
+def test_record_command_maps_each_input_to_its_file(tmp_path):
+    srcs = capture.plan_sources(True, True, "micsrc", "outsink")
+    assert [s.device for s in srcs] == ["micsrc", "outsink.monitor"]
+    cmd = capture.record_command(srcs, tmp_path)
+    assert cmd.count("-i") == 2
+    # input 0 (mic) is written to mic.ogg, input 1 (system) to system.ogg
+    assert cmd[cmd.index("0:a"):cmd.index("1:a")][-2] == str(tmp_path / "mic.ogg")
+    assert cmd[-1] == str(tmp_path / "system.ogg")
+    only_sys = capture.record_command(capture.plan_sources(False, True, "m", "s"), tmp_path)
+    assert str(tmp_path / "mic.ogg") not in only_sys
+    with pytest.raises(ValueError):
+        capture.record_command((), tmp_path)
+
+
+# --- mixdown -------------------------------------------------------------------
+
+
+def test_mix_command_delays_and_mixes(tmp_path):
+    cmd = mixdown.mix_command([(tmp_path / "mic.ogg", 0), (tmp_path / "system.ogg", 113)], tmp_path / "o.m4a")
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    assert "[0:a]adelay=0:all=1" in graph and "[1:a]adelay=113:all=1" in graph
+    assert "amix=inputs=2" in graph
+    single = mixdown.mix_command([(tmp_path / "mic.ogg", 0)], tmp_path / "o.m4a")
+    assert "amix" not in single[single.index("-filter_complex") + 1]
+
+
+# --- transcript ----------------------------------------------------------------
+
+
+def test_transcript_shift_merge_render():
+    mic = transcript.from_track("mic", [(0.5, 1.0, " hi "), (3.0, 4.0, "  ")], offset_ms=0)
+    sys_ = transcript.from_track("system", [(0.2, 2.0, "hello there")], offset_ms=500)
+    assert [s.text for s in mic] == ["hi"]  # blank dropped
+    merged = transcript.merge({"mic": mic, "system": sys_})
+    assert [(s.speaker, s.start_ms) for s in merged] == [("mic", 500), ("system", 700)]
+    md = transcript.render(merged, "2026.11.30-1415")
+    assert md.splitlines()[0] == "# 2026.11.30-1415"
+    assert "**[00:00:00] Mic:** hi" in md and "**[00:00:00] System:** hello there" in md
+    d = transcript.to_dict(merged, "parakeet", "m", "now")
+    assert d["segments"][1] == {"speaker": "system", "start_ms": 700, "end_ms": 2500, "text": "hello there"}
+
+
+# --- limits --------------------------------------------------------------------
+
+
+def test_limit_end_extend_and_cap():
+    cfg = config.from_dict({"max_recording_hours": 2})
+    lim = recording.limit_for(cfg, None)
+    assert lim.end_s() == 7200
+    lim = recording.limit_for(cfg, 3600)
+    assert lim.remaining(3000) == 600
+    ext = lim.extended(900, elapsed=3000)
+    assert ext.user_s == 4500 and not ext.warned
+    big = recording.limit_for(cfg, 7000).extended(3600, elapsed=6900)
+    assert big.end_s() == 10600  # an explicit extension lifts the backstop
+    assert recording.limit_for(config.from_dict({"max_recording_hours": 0}), None).end_s() is None
+
+
+def test_levels():
+    import numpy as np
+
+    x = np.zeros((4800, 2), np.float32)
+    x[:, 0] = 0.5
+    (p0, r0), (p1, _) = levels(x)
+    assert round(p0, 1) == -6.0 and round(r0, 1) == -6.0 and p1 < -150
+
+
+def test_echo_inputs_on_selects_by_sink():
+    from trailmix import echo
+
+    sinks = "531\theadset\tPipeWire\ts16le\n540\ttrailmix_ec_sink\tPipeWire\tf32le\n"
+    inputs = "7\t531\t-\tPipeWire\tf32le\n8\t533\t-\tPipeWire\tf32le\n9\t540\t-\tPipeWire\tf32le\n"
+    assert echo.inputs_on(inputs, sinks, "headset") == ["7"]
+    assert echo.inputs_on(inputs, sinks, "trailmix_ec_sink") == ["9"]
+    assert echo.inputs_on(inputs, sinks, "missing") == []

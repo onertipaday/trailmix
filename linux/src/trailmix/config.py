@@ -1,0 +1,129 @@
+"""Config at ~/.config/trailmix/config.json.
+
+`from_dict` is pure and validates; `load`/`save` are the I/O edges. Menu
+changes go through `patched`, which rewrites only the keys it is given so any
+hand-edited keys survive.
+"""
+
+import copy
+import json
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from trailmix import paths
+
+DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
+
+
+@dataclass(frozen=True)
+class Config:
+    recordings_dir: Path
+    computer_audio: bool = True
+    microphone: bool = True
+    mic_source: str | None = None  # PulseAudio/PipeWire source name; None = default
+    system_sink: str | None = None  # sink whose monitor is "computer audio"; None = default
+    transcription_enabled: bool = True
+    model: str = DEFAULT_MODEL
+    quantization: str | None = None
+    providers: tuple[str, ...] = ("CPUExecutionProvider",)
+    echo_cancellation: bool = False
+    max_recording_hours: float = 8.0
+    on_stop: str | None = None
+    raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def _get(d: Mapping[str, Any], dotted: str, kind: type | tuple[type, ...], default: Any) -> Any:
+    node: Any = d
+    for part in dotted.split("."):
+        if not isinstance(node, Mapping) or part not in node:
+            return default
+        node = node[part]
+    if node is None:
+        return default
+    # bool is a subclass of int in Python; `"fps": true` must not pass as a number.
+    is_stray_bool = isinstance(node, bool) and bool not in _as_tuple(kind)
+    if not isinstance(node, kind) or is_stray_bool:
+        raise ConfigError(f"config key {dotted!r}: expected {_name(kind)}, got {node!r}")
+    return node
+
+
+def _as_tuple(kind: type | tuple[type, ...]) -> tuple[type, ...]:
+    return kind if isinstance(kind, tuple) else (kind,)
+
+
+def _name(kind: type | tuple[type, ...]) -> str:
+    return " or ".join(k.__name__ for k in _as_tuple(kind))
+
+
+def from_dict(d: Mapping[str, Any]) -> Config:
+    if not isinstance(d, Mapping):
+        raise ConfigError("config must be a JSON object")
+    rec = _get(d, "recordings_dir", str, None)
+    hours = _get(d, "max_recording_hours", (int, float), 8)
+    if hours < 0:
+        raise ConfigError("config key 'max_recording_hours': must be >= 0 (0 removes the cap)")
+    engine = _get(d, "transcription.engine", str, "parakeet")
+    if engine != "parakeet":
+        raise ConfigError(f"config key 'transcription.engine': only 'parakeet' is supported, got {engine!r}")
+    providers = _get(d, "transcription.providers", list, ["CPUExecutionProvider"])
+    return Config(
+        recordings_dir=Path(rec).expanduser() if rec else paths.default_recordings_dir(),
+        computer_audio=_get(d, "sources.computer_audio", bool, True),
+        microphone=_get(d, "sources.microphone", bool, True),
+        mic_source=_get(d, "audio.mic_source", str, None),
+        system_sink=_get(d, "audio.system_sink", str, None),
+        transcription_enabled=_get(d, "transcription.enabled", bool, True),
+        model=_get(d, "transcription.model", str, DEFAULT_MODEL),
+        quantization=_get(d, "transcription.quantization", str, None),
+        providers=tuple(str(p) for p in providers),
+        echo_cancellation=_get(d, "echo_cancellation", bool, False),
+        max_recording_hours=float(hours),
+        on_stop=_get(d, "on_stop", str, None),
+        raw=copy.deepcopy(dict(d)),
+    )
+
+
+def patched(raw: Mapping[str, Any], updates: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy of `raw` with dotted keys set, e.g. {"sources.microphone": False}."""
+    out = copy.deepcopy(dict(raw))
+    for dotted, value in updates.items():
+        node = out
+        *parents, leaf = dotted.split(".")
+        for p in parents:
+            child = node.get(p)
+            node[p] = child = dict(child) if isinstance(child, Mapping) else {}
+            node = child
+        node[leaf] = value
+    return out
+
+
+def load(path: Path | None = None) -> Config:
+    path = path or paths.config_file()
+    if not path.exists():
+        return from_dict({})
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise ConfigError(f"{path}: not valid JSON ({e})") from e
+    try:
+        return from_dict(data)
+    except ConfigError as e:
+        raise ConfigError(f"{path}: {e}") from e
+
+
+def save(raw: Mapping[str, Any], path: Path | None = None) -> Config:
+    """Validate, then write atomically. Returns the parsed config."""
+    path = path or paths.config_file()
+    cfg = from_dict(raw)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(raw, indent=2) + "\n")
+    os.replace(tmp, path)
+    return cfg

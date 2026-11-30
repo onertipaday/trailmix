@@ -18,3 +18,9 @@ PLAN.md
 .claude/
 
 .DS_Store
+
+# Linux port
+linux/.venv/
+linux/.pytest_cache/
+__pycache__/
+linux/.coverage
