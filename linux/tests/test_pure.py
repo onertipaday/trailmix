@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from trailmix import capture, config, duration, mixdown, recording, session, transcript
+from trailmix import capture, config, duration, echo, mixdown, recording, session, transcript
 from trailmix.cli import levels
 
 # --- duration ------------------------------------------------------------------
@@ -212,6 +212,86 @@ def test_limit_end_extend_and_cap():
     big = recording.limit_for(cfg, 7000).extended(3600, elapsed=6900)
     assert big.end_s() == 10600  # an explicit extension lifts the backstop
     assert recording.limit_for(config.from_dict({"max_recording_hours": 0}), None).end_s() is None
+
+
+def test_check_limit_label_warn_once_and_stop():
+    lim = recording.Limit(user_s=3600, cap_s=None)
+    early = recording.check_limit(lim, 3000)  # 10 min left: before the warning window
+    assert early.action is recording.LimitAction.NONE and early.limit == lim
+    assert early.label == "10:00"
+    first = recording.check_limit(lim, 3400)
+    assert first.action is recording.LimitAction.WARN and first.limit.warned
+    assert first.label == "3:20"
+    again = recording.check_limit(first.limit, 3500)
+    assert again.action is recording.LimitAction.NONE  # warned only once
+    assert recording.check_limit(first.limit, 3600).action is recording.LimitAction.STOP
+
+
+def test_check_limit_backstop_has_no_label_and_no_limit_does_nothing():
+    cap_only = recording.check_limit(recording.Limit(user_s=None, cap_s=7200), 100)
+    assert cap_only.label == "" and cap_only.action is recording.LimitAction.NONE
+    off = recording.check_limit(recording.Limit(None, None), 10**6)
+    assert off == recording.LimitCheck(recording.Limit(None, None), recording.LimitAction.NONE, "")
+
+
+# --- recording plan ---------------------------------------------------------------
+
+
+def _cfg(mic=True, system=True, echo_on=False):
+    return config.from_dict({"sources": {"microphone": mic, "computer_audio": system},
+                             "echo_cancellation": echo_on})
+
+
+def test_plan_audio_plain():
+    plan = recording.plan_audio(_cfg(), "mic0", "sink0")
+    assert [(s.track, s.device) for s in plan.sources] == [("mic", "mic0"), ("system", "sink0.monitor")]
+    assert plan.echo_masters is None
+
+
+def test_plan_audio_with_echo_records_the_canceller():
+    plan = recording.plan_audio(_cfg(echo_on=True), "mic0", "sink0")
+    assert plan.sources[0].device == echo.EC_SOURCE
+    assert plan.echo_masters == ("mic0", "sink0")
+    # no mic, nothing to cancel
+    assert recording.plan_audio(_cfg(mic=False, echo_on=True), "", "sink0").echo_masters is None
+
+
+@pytest.mark.parametrize("mic,system,echo_on,needed", [
+    (True, True, False, True), (True, False, False, False),
+    (True, False, True, True), (False, False, True, False),
+])
+def test_needs_default_sink(mic, system, echo_on, needed):
+    assert recording.needs_default_sink(_cfg(mic, system, echo_on)) is needed
+
+
+def test_stopped_meta_offsets_only_for_present_tracks():
+    t0 = datetime(2026, 11, 30, 14, 15, tzinfo=timezone.utc)
+    meta = recording.stopped_meta(
+        t0, t0 + timedelta(seconds=90), ["mic", "video"],
+        {"mic": 100.25, "system": 100.0, "video": 100.5},
+        {"microphone": True, "computer_audio": True, "video": True},
+    )
+    assert meta.files == {"mic": "mic.ogg", "video": "video.mkv"}
+    assert meta.start_offset_ms == {"mic": 0, "video": 250}  # system.ogg empty: not the reference
+    assert meta.duration_seconds == 90
+
+
+def test_failed_start_undoes_echo_and_removes_folder(tmp_path, monkeypatch):
+    undone = []
+    monkeypatch.setattr(capture, "default_source", lambda: "mic0")
+    monkeypatch.setattr(capture, "default_sink", lambda: "sink0")
+    monkeypatch.setattr(echo, "enable", lambda m, s: echo.EchoSetup("42", s, echo.EC_SOURCE))
+    monkeypatch.setattr(echo, "disable", undone.append)
+
+    def broken(*_):
+        raise RuntimeError("ffmpeg missing")
+
+    monkeypatch.setattr(capture, "Recorder", broken)
+    cfg = config.from_dict({"recordings_dir": str(tmp_path), "echo_cancellation": True})
+    with pytest.raises(RuntimeError, match="ffmpeg missing"):
+        recording.start(cfg)
+    assert undone == [echo.EchoSetup("42", "sink0", echo.EC_SOURCE)]
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_levels():

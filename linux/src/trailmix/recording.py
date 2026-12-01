@@ -1,14 +1,22 @@
-"""Start/stop one recording and enforce its time limit. Shared by tray and CLI."""
+"""Start/stop one recording and enforce its time limit. Shared by tray and CLI.
+
+Decisions (which devices, whether to cancel echo, what the time limit says,
+what goes in meta.json) are pure functions at the top; `start` and
+`Recording` below only carry them out.
+"""
 
 import fcntl
 import os
 import time
+from collections.abc import Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import datetime
+from enum import Enum
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from trailmix import capture, echo, paths, portal, session
+from trailmix import capture, duration, echo, paths, portal, session
 from trailmix.config import Config
 from trailmix.log import log
 
@@ -49,6 +57,68 @@ def limit_for(cfg: Config, user_s: float | None) -> Limit:
     return Limit(user_s, cap)
 
 
+class LimitAction(Enum):
+    NONE = "none"
+    WARN = "warn"  # notify once, 5 minutes before the end
+    STOP = "stop"
+
+
+@dataclass(frozen=True)
+class LimitCheck:
+    limit: Limit  # the limit to keep (with `warned` set once the warning is due)
+    action: LimitAction
+    label: str  # remaining time for the tray, only when the user set a limit
+
+
+def check_limit(limit: Limit, elapsed: float) -> LimitCheck:
+    """What the time limit says at `elapsed` seconds (checked once a second)."""
+    remaining = limit.remaining(elapsed)
+    if remaining is None:
+        return LimitCheck(limit, LimitAction.NONE, "")
+    if remaining <= 0:
+        return LimitCheck(limit, LimitAction.STOP, "")
+    label = duration.clock(remaining) if limit.user_s else ""
+    if remaining <= WARN_BEFORE_END_S and not limit.warned:
+        return LimitCheck(replace(limit, warned=True), LimitAction.WARN, label)
+    return LimitCheck(limit, LimitAction.NONE, label)
+
+
+@dataclass(frozen=True)
+class AudioPlan:
+    sources: tuple[capture.Source, ...]
+    echo_masters: tuple[str, str] | None  # (mic, sink) for module-echo-cancel, if it runs
+
+
+def needs_default_sink(cfg: Config) -> bool:
+    """The output sink is needed for computer audio and as the echo reference."""
+    return cfg.computer_audio or (cfg.echo_cancellation and cfg.microphone)
+
+
+def plan_audio(cfg: Config, mic: str, sink: str) -> AudioPlan:
+    """What ffmpeg records, given the resolved mic source and output sink.
+    With echo cancellation the mic is recorded from the canceller's source."""
+    cancel = cfg.echo_cancellation and cfg.microphone
+    sources = capture.plan_sources(cfg.microphone, cfg.computer_audio,
+                                   echo.EC_SOURCE if cancel else mic, sink)
+    return AudioPlan(sources, (mic, sink) if cancel else None)
+
+
+def stopped_meta(started: datetime, ended: datetime, present: Sequence[str],
+                 starts: dict[str, float], sources: dict[str, bool]) -> session.Meta:
+    """meta.json for a recording that stopped normally. `present`: tracks with
+    data on disk; `starts`: wallclock start of each track that reported one."""
+    return session.Meta(
+        started=started,
+        ended=ended,
+        files={t: session.ALL_FILES[t] for t in present},
+        start_offset_ms=capture.start_offsets_ms(list(present), {t: v for t, v in starts.items() if t in present}),
+        sources=dict(sources),
+    )
+
+
+# --- I/O ---------------------------------------------------------------------
+
+
 def acquire_lock() -> IO[str]:
     """One recorder per user. Held (by keeping the file open) for the process lifetime."""
     paths.state_dir().mkdir(parents=True, exist_ok=True)
@@ -63,93 +133,22 @@ def acquire_lock() -> IO[str]:
     return f
 
 
+@dataclass(frozen=True)
 class Recording:
-    """A live recording. Owns ffmpeg, the video pipeline and portal session, and
-    the echo canceller, whichever are on. Start order: portal (the picker may
-    wait on the user), video, then audio; stop runs in reverse."""
+    """A running recording.
 
-    def __init__(self, cfg: Config, limit: Limit):
-        if not (cfg.microphone or cfg.computer_audio or cfg.video):
-            raise ValueError("nothing to record: microphone, computer audio and video are all off")
-        root = cfg.recordings_dir
-        root.mkdir(parents=True, exist_ok=True)
-        self.cfg = cfg
-        self.limit = limit
-        self.echo: echo.EchoSetup | None = None
-        self.stream: portal.Stream | None = None
-        self.video: "VideoRecorder | None" = None
-        self.recorder: capture.Recorder | None = None
-        self._restored = False
+    Stateful by necessity: it holds OS resources from `start` to `stop` (the
+    ffmpeg process, the video pipeline, the portal session, the echo
+    canceller). `resources` undoes them in reverse order of acquisition.
+    """
 
-        if cfg.video:  # before the folder exists: the picker may be cancelled
-            self._open_portal(portal.load_remembered())
-
-        self.started = datetime.now().astimezone()
-        self.t0 = time.monotonic()
-        taken = {p.name for p in root.iterdir()}
-        self.dir: Path = root / session.session_name(self.started, taken)
-        self.dir.mkdir()
-        try:
-            if self.stream:
-                self._start_video(restored=self._restored)
-                log.info("video: %s via %s", portal.SOURCE_NAMES.get(self.stream.source_type, "?"),
-                         self.video.encoder.element)
-            needs_sink = cfg.computer_audio or (cfg.echo_cancellation and cfg.microphone)
-            sink = (cfg.system_sink or capture.default_sink()) if needs_sink else ""
-            mic = (cfg.mic_source or capture.default_source()) if cfg.microphone else ""
-            if cfg.echo_cancellation and cfg.microphone:
-                self.echo = echo.enable(mic, sink)
-                mic = self.echo.mic_source
-            sources = capture.plan_sources(cfg.microphone, cfg.computer_audio, mic, sink)
-            log.info("recording %s: %s", self.dir, ", ".join(f"{s.track}={s.device}" for s in sources) or "video only")
-            if sources:
-                self.recorder = capture.Recorder(sources, self.dir)
-        except Exception:
-            self._release()
-            _remove_if_no_media(self.dir)
-            raise
-
-    def _open_portal(self, remembered: portal.Remembered | None) -> None:
-        self.stream = portal.start(remembered)  # may raise PortalCancelled
-        self._restored = remembered is not None
-        if self.stream.restore_token:
-            portal.save_remembered(portal.Remembered(self.stream.restore_token, self.stream.source_type))
-
-    def _start_video(self, restored: bool) -> None:
-        """Start the pipeline on the portal stream. A remembered source that no
-        longer exists (its window was closed: the portal still hands out a node
-        id, but no stream behind it) is forgotten and the picker shown instead."""
-        from trailmix import video  # imports GStreamer: only when video is on
-
-        assert self.stream is not None
-        try:
-            self.video = video.VideoRecorder(video.portal_source(self.stream.fd, self.stream.node_id),
-                                             self.cfg.codec, self.cfg.fps, self.dir)
-            err = self.video.wait_started()
-        except RuntimeError as e:  # the pipeline can refuse to start outright
-            err = str(e)
-        if err is None:
-            return
-        self._close_video()
-        if restored and "target not found" in err:
-            log.info("the remembered screen/window is gone; asking again")
-            portal.save_remembered(None)
-            self._open_portal(None)
-            self._start_video(restored=False)
-            return
-        raise RuntimeError(f"video capture failed: {err}")
-
-    def _close_video(self) -> None:
-        if self.video:
-            self.video.release()
-            self.video = None
-        if self.stream:
-            portal.close(self.stream.session_handle)
-            try:
-                os.close(self.stream.fd)
-            except OSError:
-                pass
-            self.stream = None
+    dir: Path
+    started: datetime
+    t0: float  # monotonic clock at start
+    sources: dict[str, bool]
+    recorder: capture.Recorder | None
+    video: "VideoRecorder | None"
+    resources: ExitStack
 
     def elapsed(self) -> float:
         return time.monotonic() - self.t0
@@ -170,32 +169,102 @@ class Recording:
         starts = self.recorder.starts() if self.recorder else {}
         if self.video and self.video.first_frame is not None:
             starts["video"] = self.video.first_frame
-        self._release()  # drops self.video: read its first frame above
+        self.resources.close()
         if code not in (0, 255):  # 255: ffmpeg's exit code after SIGINT
             log.warning("ffmpeg exited with %s:\n%s", code, self.recorder.tail() if self.recorder else "")
         present = session.present_tracks(self.dir, include_video=True)
-        meta = session.Meta(
-            started=self.started,
-            ended=ended,
-            files={t: p.name for t, p in present.items()},
-            start_offset_ms=capture.start_offsets_ms(list(present), {t: v for t, v in starts.items() if t in present}),
-            sources={"computer_audio": self.cfg.computer_audio, "microphone": self.cfg.microphone,
-                     "video": self.cfg.video},
-        )
+        meta = stopped_meta(self.started, ended, list(present), starts, self.sources)
         if present:
             session.write_json_atomic(self.dir / session.META, meta.to_dict())
         log.info("stopped %s after %ss", self.dir.name, meta.duration_seconds)
         return meta
 
-    def _release(self) -> None:
-        """Undo routing and close the portal session. Safe to call more than once."""
-        self._close_video()
-        if self.echo:
-            try:
-                echo.disable(self.echo)
-            except Exception as e:
-                log.warning("could not undo echo cancellation routing: %s", e)
-            self.echo = None
+
+def start(cfg: Config) -> Recording:
+    """Start recording. Order: portal (the picker may wait on the user, so it
+    comes before the folder exists), video, echo canceller, audio. If any step
+    fails, what was started is undone and a media-free folder removed."""
+    if not (cfg.microphone or cfg.computer_audio or cfg.video):
+        raise ValueError("nothing to record: microphone, computer audio and video are all off")
+    root = cfg.recordings_dir
+    root.mkdir(parents=True, exist_ok=True)
+    with ExitStack() as stack:
+        remembered = portal.load_remembered() if cfg.video else None
+        stream = _open_stream(stack, remembered) if cfg.video else None
+        started = datetime.now().astimezone()
+        t0 = time.monotonic()
+        session_dir = root / session.session_name(started, {p.name for p in root.iterdir()})
+        session_dir.mkdir()
+        try:
+            video = _start_video(stack, stream, remembered is not None, cfg, session_dir) if stream else None
+            mic = (cfg.mic_source or capture.default_source()) if cfg.microphone else ""
+            sink = (cfg.system_sink or capture.default_sink()) if needs_default_sink(cfg) else ""
+            plan = plan_audio(cfg, mic, sink)
+            if plan.echo_masters:
+                stack.callback(_undo_echo, echo.enable(*plan.echo_masters))
+            log.info("recording %s: %s", session_dir,
+                     ", ".join(f"{s.track}={s.device}" for s in plan.sources) or "video only")
+            recorder = capture.Recorder(plan.sources, session_dir) if plan.sources else None
+        except BaseException:
+            stack.close()
+            _remove_if_no_media(session_dir)
+            raise
+        sources = {"computer_audio": cfg.computer_audio, "microphone": cfg.microphone, "video": cfg.video}
+        return Recording(session_dir, started, t0, sources, recorder, video, stack.pop_all())
+
+
+Opened = tuple[portal.Stream, ExitStack]
+
+
+def _open_stream(stack: ExitStack, remembered: portal.Remembered | None) -> Opened:
+    """Open a portal stream (may raise PortalCancelled). Its cleanup gets its
+    own stack, nested in `stack`, so a failed stream can be closed alone."""
+    stream = portal.start(remembered)
+    own = stack.enter_context(ExitStack())
+    own.callback(_close_stream, stream)
+    if stream.restore_token:
+        portal.save_remembered(portal.Remembered(stream.restore_token, stream.source_type))
+    return stream, own
+
+
+def _start_video(stack: ExitStack, opened: Opened, restored: bool, cfg: Config,
+                 session_dir: Path) -> "VideoRecorder":
+    """Start the pipeline on the portal stream. A remembered source that no
+    longer exists (its window was closed: the portal still hands out a node
+    id, but no stream behind it) is forgotten and the picker shown instead."""
+    from trailmix import video  # imports GStreamer: only when video is on
+
+    stream, own = opened
+    try:
+        rec = video.VideoRecorder(video.portal_source(stream.fd, stream.node_id), cfg.codec, cfg.fps, session_dir)
+        own.callback(rec.release)
+        err = rec.wait_started()
+    except RuntimeError as e:  # the pipeline can refuse to start outright
+        err = str(e)
+    if err is None:
+        log.info("video: %s via %s", portal.SOURCE_NAMES.get(stream.source_type, "?"), rec.encoder.element)
+        return rec
+    own.close()  # this pipeline, then this portal session
+    if restored and "target not found" in err:
+        log.info("the remembered screen/window is gone; asking again")
+        portal.save_remembered(None)
+        return _start_video(stack, _open_stream(stack, None), False, cfg, session_dir)
+    raise RuntimeError(f"video capture failed: {err}")
+
+
+def _close_stream(stream: portal.Stream) -> None:
+    portal.close(stream.session_handle)
+    try:
+        os.close(stream.fd)
+    except OSError:
+        pass
+
+
+def _undo_echo(setup: echo.EchoSetup) -> None:
+    try:
+        echo.disable(setup)
+    except Exception as e:
+        log.warning("could not undo echo cancellation routing: %s", e)
 
 
 def _remove_if_no_media(session_dir: Path) -> None:

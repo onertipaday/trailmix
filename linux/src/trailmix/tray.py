@@ -35,7 +35,8 @@ class Tray:
     def __init__(self, cfg: config.Config):
         self.cfg = cfg
         self.rec: recording.Recording | None = None
-        self.next_limit_s: float | None = None
+        self.limit = recording.limit_for(cfg, None)  # of the running recording
+        self.next_limit_s: float | None = None  # "Stop after" chosen while idle
         self.worker_status = ""
         self.model_cached = self._check_model()
         self.worker = jobs.Worker(lambda: self.cfg, self._status_from_thread)
@@ -130,7 +131,7 @@ class Tray:
             sub.append(self._item("Add 15 minutes", lambda *_: self.extend(900)))
             sub.append(self._item("Add 1 hour", lambda *_: self.extend(3600)))
             sub.append(Gtk.SeparatorMenuItem())
-        current = self.rec.limit.user_s if self.rec else self.next_limit_s
+        current = self.limit.user_s if self.rec else self.next_limit_s
         elapsed = self.rec.elapsed() if self.rec else 0.0
         group: list[Gtk.RadioMenuItem] = []
         for label, secs in [("Off", None), *PRESETS]:
@@ -189,19 +190,15 @@ class Tray:
             notify("trailmix: recording stopped", problem.splitlines()[0])
             self.stop()
             return True
-        remaining = self.rec.limit.remaining(self.rec.elapsed())
-        if remaining is not None:
-            if remaining <= 0:
-                notify("trailmix", "time limit reached, recording stopped")
-                self.stop()
-                return True
-            if remaining <= recording.WARN_BEFORE_END_S and not self.rec.limit.warned:
-                self.rec.limit = dataclasses.replace(self.rec.limit, warned=True)
-                notify("trailmix", "recording stops in 5 minutes (Stop after › Add… to extend)")
-            label = duration.clock(remaining) if self.rec.limit.user_s else ""
-        else:
-            label = ""
-        self.ind.set_label(label, "0:00:00")
+        check = recording.check_limit(self.limit, self.rec.elapsed())
+        self.limit = check.limit
+        if check.action is recording.LimitAction.STOP:
+            notify("trailmix", "time limit reached, recording stopped")
+            self.stop()
+            return True
+        if check.action is recording.LimitAction.WARN:
+            notify("trailmix", "recording stops in 5 minutes (Stop after › Add… to extend)")
+        self.ind.set_label(check.label, "0:00:00")
         return True
 
     def _status_from_thread(self, text: str) -> None:
@@ -220,7 +217,8 @@ class Tray:
 
     def start(self, *_: object) -> None:
         try:
-            self.rec = recording.Recording(self.cfg, recording.limit_for(self.cfg, self.next_limit_s))
+            self.limit = recording.limit_for(self.cfg, self.next_limit_s)
+            self.rec = recording.start(self.cfg)
         except portal.PortalCancelled:
             self.rec = None  # user closed the picker: not an error
         except Exception as e:
@@ -239,14 +237,14 @@ class Tray:
 
     def set_limit(self, seconds: float | None) -> None:
         if self.rec:
-            self.rec.limit = dataclasses.replace(self.rec.limit, user_s=seconds, warned=False)
+            self.limit = dataclasses.replace(self.limit, user_s=seconds, warned=False)
         else:
             self.next_limit_s = seconds
         self._rebuild_later()
 
     def extend(self, seconds: float) -> None:
         if self.rec:
-            self.rec.limit = self.rec.limit.extended(seconds, self.rec.elapsed())
+            self.limit = self.limit.extended(seconds, self.rec.elapsed())
             self.rebuild()
 
     def custom_limit(self, *_: object) -> None:

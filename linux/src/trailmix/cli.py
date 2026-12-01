@@ -47,8 +47,9 @@ def cmd_record(args: argparse.Namespace) -> int:
     user_s = duration.parse_duration(args.stop_after) if args.stop_after else None
     lock = recording.acquire_lock()
     _cleanup_stale_echo()
+    limit = recording.limit_for(cfg, user_s)
     try:
-        rec = recording.Recording(cfg, recording.limit_for(cfg, user_s))
+        rec = recording.start(cfg)
     except (portal.PortalError, ValueError, RuntimeError) as e:
         print(f"not recording: {e}", file=sys.stderr)
         return 1
@@ -57,8 +58,9 @@ def cmd_record(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     print(f"recording to {rec.dir} (Ctrl-C to stop)", file=sys.stderr)
     while not stop.wait(0.5):
-        remaining = rec.limit.remaining(rec.elapsed())
-        if remaining is not None and remaining <= 0:
+        check = recording.check_limit(limit, rec.elapsed())
+        limit = check.limit
+        if check.action is recording.LimitAction.STOP:
             log.info("time limit reached")
             break
         if problem := rec.problem():
