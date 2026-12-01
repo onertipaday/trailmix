@@ -103,6 +103,8 @@ The monitor of the default output sink (or `audio.system_sink`): everything any 
 
 With speakers instead of headphones, the mic picks up the far side of a call and the transcript says it twice. `"echo_cancellation": true` loads PipeWire's `module-echo-cancel` (WebRTC AEC) for the duration of the recording. The mic is recorded from the canceller, the default output is pointed at the canceller's sink, and streams playing on the default output are moved there so it has a reference. On stop, everything is moved back and the module unloaded; a canceller left behind by a crash is removed on next start. Off by default: with headphones there is no echo to cancel, and the canceller also processes the mic signal.
 
+Measured once (laptop speakers at 60%, webcam mic, synthetic speech as the far side): with the canceller off, the far side leaked into `mic.ogg` and the transcript picked up invented words from it; with it on, the mic level during playback dropped by about 26 dB (median −54 → −80 dBFS) and those words were gone. Not yet tested: whether your own voice survives while the far side is talking (double talk), and whether it reduces background noise.
+
 ## Config
 
 Optional, `~/.config/trailmix/config.json`. Menu changes are written back, preserving keys you've added.
