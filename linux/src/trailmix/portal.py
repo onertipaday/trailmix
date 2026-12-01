@@ -3,8 +3,11 @@
 The desktop shows its own picker; trailmix never sees the window list. With
 persist_mode=2 the portal returns a restore token, and passing it back next
 time restores the same source without the picker (until the token stops
-matching, e.g. the window's app was restarted). Tokens are single-use: every
-Start returns a fresh one, which is saved.
+matching, e.g. the window's app was restarted). The portal spec calls the
+token single-use, so the one returned by every Start is saved and the next
+Start uses that. (xdg-desktop-portal 1.22 with GNOME 50 returned the same
+token each time and accepted an already-used one again; nothing here relies
+on that.)
 
 Every portal call answers through a Request object's Response signal, so each
 step runs a short nested GLib main loop until that signal arrives.
