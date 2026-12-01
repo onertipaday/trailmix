@@ -1,6 +1,20 @@
 # trailmix
 
-> **Linux:** this fork's `linux` branch has a Linux port (PipeWire audio, screen/window video via the desktop portal, Parakeet ONNX transcription, tray icon) in [`linux/`](linux/README.md). Everything below describes the macOS original.
+## On Linux
+
+This branch adds a **Linux port** in [`linux/`](linux/README.md): the same recorder and on-device transcriber, rewritten in Python for PipeWire and GNOME. A tray icon records the microphone and the computer audio as separate tracks (optionally a screen or a window too), mixes them and writes a transcript tagged `Mic` / `System`, with Parakeet TDT 0.6B v3 (multilingual) running locally. Tested on Fedora 44 with GNOME on Wayland.
+
+```sh
+git clone -b linux https://github.com/onertipaday/trailmix.git
+cd trailmix/linux
+make test && make doctor && uv run trailmix download-model && make install
+```
+
+System packages, usage, config and what has been tested: [linux/README.md](linux/README.md).
+
+---
+
+*Everything below describes the macOS original.*
 
 Record and transcribe meetings and webinars on-device.
 

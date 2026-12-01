@@ -1,22 +1,40 @@
 # trailmix for Linux
 
-A Linux port of [trailmix](https://github.com/stephenturner/trailmix): record a meeting's microphone and computer audio as separate tracks (and optionally a screen or window), mix them, and write a transcript tagged `Mic` / `System`, entirely on-device. A tray icon is the whole UI.
+Record a meeting or webinar and get a transcript, entirely on your machine. A tray icon is the whole UI: pick your sources (microphone, computer audio, optionally a screen or a window), press *Start recording*, and when you stop you get:
 
-The macOS original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of which exist on Linux, so this is a rewrite in Python on the Linux equivalents. It keeps the session layout, `meta.json` / `transcript.json` schemas, config keys, crash recovery and the `on_stop` hook.
+- the microphone and the computer audio as **separate tracks**, plus a mix of both;
+- a **transcript** tagged with who spoke: `Mic` (you) or `System` (everyone else);
+- with video on, an **MP4** of the screen or window with the mixed audio.
 
-| macOS original | Linux port |
-|---|---|
-| ScreenCaptureKit system audio | PipeWire/PulseAudio monitor of the output sink, via ffmpeg |
-| AVAudioEngine mic + voice processing | PulseAudio source via ffmpeg; optional `module-echo-cancel` (WebRTC) |
-| CAF tracks (survive `kill -9`) | Ogg/Opus tracks (same property: no index to finalize) |
-| FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** int8 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
-| ScreenCaptureKit video, `SCRecordingOutput` | xdg-desktop-portal ScreenCast (GNOME's picker) → PipeWire → GStreamer, HEVC on VA-API/NVENC |
-| NSStatusItem menu bar | AyatanaAppIndicator3 tray (GTK 3) |
-| `~/Library/Logs/trailmix.log` | `~/.local/state/trailmix/trailmix.log` |
+Nothing leaves the machine: capture goes through PipeWire, transcription runs locally with Parakeet TDT 0.6B v3 (multilingual, Italian included). This is a Linux port of [trailmix](https://github.com/stephenturner/trailmix) for macOS, rewritten in Python; it keeps the original's session folder layout, file formats, config keys, crash recovery and `on_stop` hook.
+
+## Quick start
+
+```sh
+sudo dnf install ffmpeg-free python3-gobject libayatana-appindicator-gtk3 \
+                 gnome-shell-extension-appindicator pulseaudio-utils libnotify   # Fedora
+git clone -b linux https://github.com/onertipaday/trailmix.git
+cd trailmix/linux
+make test                         # creates .venv and runs the test suite
+make doctor                       # checks tools, audio devices, folder, model
+uv run trailmix download-model    # transcription model, once (~0.64 GB)
+make install                      # `trailmix` command + app-grid entry
+```
+
+Then launch **trailmix** from the app grid. Details below.
+
+## Status
+
+Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14, Intel graphics:
+
+- audio capture, mixing and transcription, on virtual devices playing synthesized speech and on a real microphone;
+- recovery after `kill -9` (tracks kept, offsets rebuilt from the logs);
+- screen and window video, first pick and restored pick, encoded with `vah265enc` (VA-API HEVC);
+- echo cancellation with laptop speakers: about 26 dB less echo in the mic track (see [Echo](#echo)).
+
+Not tested yet: a full real meeting; talking while the other side talks with echo cancellation on; KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
 
 ## Requirements
-
-Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14.
 
 - PipeWire with `pipewire-pulseaudio` (or PulseAudio), `pactl`
 - `ffmpeg` with libopus (`ffmpeg -encoders | grep opus`)
@@ -26,19 +44,9 @@ Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14.
 - [`uv`](https://docs.astral.sh/uv/)
 - `notify-send` (libnotify) for notifications; optional
 
-Fedora: `sudo dnf install ffmpeg-free python3-gobject libayatana-appindicator-gtk3 gnome-shell-extension-appindicator pulseaudio-utils libnotify`
+## Install notes
 
-## Install
-
-```sh
-git clone -b linux https://github.com/onertipaday/trailmix.git
-cd trailmix/linux
-make test               # creates .venv (system Python + system PyGObject) and runs the suite
-make doctor             # checks tools, audio devices, folder, model
-uv run trailmix download-model   # Parakeet v3 int8 + VAD into ~/.cache/huggingface, once (~0.64 GB)
-make install            # ~/.local/bin/trailmix + app-grid entry
-make autostart          # optional: start at login
-```
+The [quick start](#quick-start) is the whole install. `make install` puts a `trailmix` symlink in `~/.local/bin` and an entry in the app grid; `make autostart` also starts the tray at login; `make uninstall` removes all of them. The model (Parakeet v3 int8 + Silero VAD) is cached in `~/.cache/huggingface`.
 
 The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. That is the usual arrangement for GTK apps, and it ties the venv to the system Python's minor version: after a Fedora upgrade that moves `/usr/bin/python3` to a new minor version (say 3.14 to 3.15), the installed `trailmix` stops starting until you run `make install` (or `make venv`) again in this folder. The Makefile notices the version change and rebuilds the venv by itself.
 
@@ -53,7 +61,7 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 - **Open / Change recordings folder…**
 - **Download transcription model** appears only while the model is not cached.
 
-After stopping, the tracks are mixed, then transcribed in a serial background queue; a notification with *Open folder* fires when the transcript is ready. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
+After stopping, the tracks are mixed, then transcribed in a serial background queue; a notification with *Open folder* fires when the transcript is ready. It is a banner only (transient), not kept in GNOME's notification list; the tray's *Open recordings folder* gets you there later. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
 
 ### From the terminal
 
@@ -97,7 +105,7 @@ Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.l
 
 ### What "computer audio" captures
 
-The monitor of the default output sink (or `audio.system_sink`): everything any app plays to that device, including notification sounds. Audio sent to a different device (e.g. HDMI while the headset is default) is not captured. Notification sounds played to that device are recorded too.
+The monitor of the default output sink (or `audio.system_sink`): everything any app plays to that device, including notification sounds. Audio sent to a different device (e.g. HDMI while the headset is default) is not captured.
 
 ### Echo
 
@@ -137,15 +145,29 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 - `capture.fps`: 1-60, default 30. `capture.codec`: `hevc` (default; about half the size of H.264, but some players, e.g. Windows without the HEVC extension, can't open it) or `h264`.
 - `max_recording_hours`: `0` removes the backstop.
 
+## How it maps to the macOS original
+
+The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of which exist on Linux, so this is a rewrite on the Linux equivalents:
+
+| macOS original | Linux port |
+|---|---|
+| ScreenCaptureKit system audio | PipeWire/PulseAudio monitor of the output sink, via ffmpeg |
+| AVAudioEngine mic + voice processing | PulseAudio source via ffmpeg; optional `module-echo-cancel` (WebRTC) |
+| CAF tracks (survive `kill -9`) | Ogg/Opus tracks (same property: no index to finalize) |
+| FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** int8 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
+| ScreenCaptureKit video, `SCRecordingOutput` | xdg-desktop-portal ScreenCast (GNOME's picker) → PipeWire → GStreamer, HEVC on VA-API/NVENC |
+| NSStatusItem menu bar | AyatanaAppIndicator3 tray (GTK 3) |
+| `~/Library/Logs/trailmix.log` | `~/.local/state/trailmix/trailmix.log` |
+
 ## Development
 
 ```sh
-make test          # 62 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
+make test          # 73 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```
 
-Layout: pure logic (`duration`, `config`, `session`, `transcript`, command builders in `capture`/`mixdown`/`echo`) is unit-tested; I/O sits in thin functions at the bottom of each module and in `jobs`, `recording`, `tray`, `cli`. Live capture was tested end to end against PipeWire null sinks playing synthesized speech; there is no automated test that needs a real microphone.
+Layout: decisions are pure functions with unit tests (`duration`, `config`, `session`, `transcript`, the command builders in `capture`/`mixdown`/`echo`, and in `recording` the audio plan, the time-limit check and `meta.json`). I/O sits in thin functions at the bottom of each module and in `jobs`, `tray`, `cli`; the few stateful classes each own an OS resource (ffmpeg process, GStreamer pipeline, portal session, worker thread, GTK tray). Live capture was tested end to end against PipeWire null sinks playing synthesized speech; there is no automated test that needs a real microphone.
 
 ## License
 
