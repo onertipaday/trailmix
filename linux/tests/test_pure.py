@@ -378,3 +378,12 @@ def test_failed_start_removes_only_media_free_folder(tmp_path):
     (kept / "mic.ogg").write_bytes(b"OggS")
     recording._remove_if_no_media(kept)
     assert (kept / "mic.ogg").exists()
+
+
+def test_notify_with_button_is_transient():
+    from trailmix import notify
+
+    with_button = notify.command("t", "b", with_action=True)
+    assert "--transient" in with_button and "--action=open=Open folder" in with_button
+    assert with_button[-2:] == ["t", "b"]  # options before the positional title/body
+    assert not any(a.startswith(("--transient", "--action")) for a in notify.command("t", "b", with_action=False))
