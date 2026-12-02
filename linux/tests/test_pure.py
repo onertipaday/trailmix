@@ -43,7 +43,7 @@ def test_describe_and_clock():
 def test_config_defaults():
     cfg = config.from_dict({})
     assert cfg.microphone and cfg.computer_audio and cfg.transcription_enabled
-    assert not cfg.echo_cancellation
+    assert cfg.echo_cancellation == "auto"
     assert cfg.max_recording_hours == 8
     assert cfg.model == "nemo-parakeet-tdt-0.6b-v3" and cfg.quantization == "int8"
 
@@ -243,25 +243,47 @@ def _cfg(mic=True, system=True, echo_on=False):
 
 
 def test_plan_audio_plain():
-    plan = recording.plan_audio(_cfg(), "mic0", "sink0")
+    plan = recording.plan_audio(_cfg(), "mic0", "sink0", cancel_echo=False)
     assert [(s.track, s.device) for s in plan.sources] == [("mic", "mic0"), ("system", "sink0.monitor")]
     assert plan.echo_masters is None
 
 
 def test_plan_audio_with_echo_records_the_canceller():
-    plan = recording.plan_audio(_cfg(echo_on=True), "mic0", "sink0")
+    plan = recording.plan_audio(_cfg(), "mic0", "sink0", cancel_echo=True)
     assert plan.sources[0].device == echo.EC_SOURCE
     assert plan.echo_masters == ("mic0", "sink0")
     # no mic, nothing to cancel
-    assert recording.plan_audio(_cfg(mic=False, echo_on=True), "", "sink0").echo_masters is None
+    assert recording.plan_audio(_cfg(mic=False), "", "sink0", cancel_echo=True).echo_masters is None
 
 
-@pytest.mark.parametrize("mic,system,echo_on,needed", [
+@pytest.mark.parametrize("mic,system,echo_mode,needed", [
     (True, True, False, True), (True, False, False, False),
     (True, False, True, True), (False, False, True, False),
+    (True, False, "auto", True),  # auto must look at the output device
+    (False, False, "auto", False),
 ])
-def test_needs_default_sink(mic, system, echo_on, needed):
-    assert recording.needs_default_sink(_cfg(mic, system, echo_on)) is needed
+def test_needs_default_sink(mic, system, echo_mode, needed):
+    assert recording.needs_default_sink(_cfg(mic, system, echo_mode)) is needed
+
+
+def test_check_mic():
+    recording.check_mic("mic0", ["mic0", "sink0.monitor"])
+    with pytest.raises(ValueError, match="'micx' not found"):
+        recording.check_mic("micx", ["mic0"])
+
+
+def test_start_refuses_missing_mic_before_anything_else(tmp_path, monkeypatch):
+    monkeypatch.setattr(capture, "list_names", lambda kind: ["real_mic"])
+
+    def unexpected(*_):
+        raise AssertionError("must not get this far")
+
+    monkeypatch.setattr(echo, "enable", unexpected)
+    monkeypatch.setattr(capture, "Recorder", unexpected)
+    cfg = config.from_dict({"recordings_dir": str(tmp_path / "rec"), "audio": {"mic_source": "typo_mic"}})
+    with pytest.raises(ValueError, match="'typo_mic' not found"):
+        recording.start(cfg)
+    assert not (tmp_path / "rec").exists()
 
 
 def test_stopped_meta_offsets_only_for_present_tracks():
@@ -280,6 +302,7 @@ def test_failed_start_undoes_echo_and_removes_folder(tmp_path, monkeypatch):
     undone = []
     monkeypatch.setattr(capture, "default_source", lambda: "mic0")
     monkeypatch.setattr(capture, "default_sink", lambda: "sink0")
+    monkeypatch.setattr(capture, "list_names", lambda kind: ["mic0"])
     monkeypatch.setattr(echo, "enable", lambda m, s: echo.EchoSetup("42", s, echo.EC_SOURCE))
     monkeypatch.setattr(echo, "disable", undone.append)
 
@@ -387,3 +410,83 @@ def test_notify_with_button_is_transient():
     assert "--transient" in with_button and "--action=open=Open folder" in with_button
     assert with_button[-2:] == ["t", "b"]  # options before the positional title/body
     assert not any(a.startswith(("--transient", "--action")) for a in notify.command("t", "b", with_action=False))
+
+
+# --- echo auto mode ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value,mode", [(None, "auto"), ("auto", "auto"), (True, "on"), (False, "off")])
+def test_config_echo_modes(value, mode):
+    d = {} if value is None else {"echo_cancellation": value}
+    assert config.from_dict(d).echo_cancellation == mode
+
+
+@pytest.mark.parametrize("bad", ["yes", "on", 1])
+def test_config_echo_rejects(bad):
+    with pytest.raises(config.ConfigError, match="echo_cancellation"):
+        config.from_dict({"echo_cancellation": bad})
+
+
+def test_echo_config_value_roundtrips():
+    for mode in config.ECHO_MODES:
+        raw = config.patched({}, {"echo_cancellation": config.echo_config_value(mode)})
+        assert config.from_dict(raw).echo_cancellation == mode
+
+
+# Trimmed from `pactl -f json list sinks` on the test laptop.
+SINKS = [
+    {"name": "alsa_output.usb-Logitech_H340", "active_port": "analog-output",
+     "ports": [{"name": "analog-output", "type": "Analog"}],
+     "properties": {"device.form_factor": "headset", "device.bus": "usb"}},
+    {"name": "alsa_output.pci.HiFi__Speaker__sink", "active_port": "[Out] Speaker",
+     "ports": [{"name": "[Out] Speaker", "type": "Speaker"}], "properties": {"device.bus": "pci"}},
+    {"name": "alsa_output.pci.HiFi__HDMI1__sink", "active_port": "[Out] HDMI1",
+     "ports": [{"name": "[Out] HDMI1", "type": "HDMI"}], "properties": {}},
+    {"name": "alsa_output.pci.jack", "active_port": "[Out] Headphones",
+     "ports": [{"name": "[Out] Speaker", "type": "Speaker"}, {"name": "[Out] Headphones", "type": "Headphones"}],
+     "properties": {"device.form_factor": "internal"}},
+    {"name": "usb_dac", "active_port": "analog-output",
+     "ports": [{"name": "analog-output", "type": "Analog"}], "properties": {}},
+]
+
+
+def test_output_from_pactl_reads_active_port_and_form_factor():
+    out = echo.output_from_pactl(SINKS, "alsa_output.pci.jack")
+    assert out == echo.Output("alsa_output.pci.jack", "Headphones", "internal")
+    assert echo.output_from_pactl(SINKS, "missing") is None
+
+
+@pytest.mark.parametrize("sink,on", [
+    ("alsa_output.usb-Logitech_H340", False),        # form factor headset
+    ("alsa_output.pci.HiFi__Speaker__sink", True),   # port type Speaker
+    ("alsa_output.pci.HiFi__HDMI1__sink", True),     # monitor or TV speakers
+    ("alsa_output.pci.jack", False),                 # port type beats form factor
+    ("usb_dac", False),                              # can't tell: off
+    ("missing", False),
+])
+def test_decide_auto(sink, on):
+    d = echo.decide("auto", echo.output_from_pactl(SINKS, sink))
+    assert d.on is on and d.reason.startswith("auto:")
+
+
+def test_decide_unknown_says_how_to_override():
+    d = echo.decide("auto", echo.output_from_pactl(SINKS, "usb_dac"))
+    assert "set echo_cancellation to true" in d.reason
+
+
+def test_decide_explicit_modes_ignore_the_device():
+    speaker = echo.output_from_pactl(SINKS, "alsa_output.pci.HiFi__Speaker__sink")
+    assert not echo.decide("off", speaker).on
+    assert echo.decide("on", None).on
+    assert echo.decide("on", None).label == "echo cancellation on"
+
+
+def test_auto_falls_back_to_off_when_pactl_cannot_describe_the_output(monkeypatch):
+    import subprocess
+
+    def old_pactl(_sink):
+        raise subprocess.CalledProcessError(1, ["pactl", "-f", "json"])
+
+    monkeypatch.setattr(echo, "output_info", old_pactl)
+    d = recording._echo_decision(config.from_dict({}), "sink0")
+    assert not d.on and "couldn't read what sink0 is" in d.reason

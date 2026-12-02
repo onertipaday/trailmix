@@ -18,6 +18,7 @@ from trailmix import paths
 # Multilingual (Italian included) and int8: ~0.64 GB instead of v2 fp32's ~2.4 GB.
 DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v3"
 DEFAULT_QUANTIZATION = "int8"
+ECHO_MODES = ("auto", "on", "off")  # config.json: "auto", true or false
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,7 @@ class Config:
     model: str = DEFAULT_MODEL
     quantization: str | None = DEFAULT_QUANTIZATION  # None = full precision (fp32)
     providers: tuple[str, ...] = ("CPUExecutionProvider",)
-    echo_cancellation: bool = False
+    echo_cancellation: str = "auto"  # one of ECHO_MODES
     video: bool = False  # capture.mode == "screen": record a monitor or window too
     fps: int = 30
     codec: str = "hevc"
@@ -85,6 +86,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
     fps = _get(d, "capture.fps", int, 30)
     if not 1 <= fps <= 60:
         raise ConfigError(f"config key 'capture.fps': 1-60, got {fps}")
+    echo_mode = _echo_mode(_get(d, "echo_cancellation", (bool, str), "auto"))
     codec = _get(d, "capture.codec", str, "hevc")
     if codec not in ("hevc", "h264"):
         raise ConfigError(f"config key 'capture.codec': 'hevc' or 'h264', got {codec!r}")
@@ -98,7 +100,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         model=_get(d, "transcription.model", str, DEFAULT_MODEL),
         quantization=None if quantization == "fp32" else quantization,
         providers=tuple(str(p) for p in providers),
-        echo_cancellation=_get(d, "echo_cancellation", bool, False),
+        echo_cancellation=echo_mode,
         video=mode == "screen",
         fps=fps,
         codec=codec,
@@ -106,6 +108,20 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         on_stop=_get(d, "on_stop", str, None),
         raw=copy.deepcopy(dict(d)),
     )
+
+
+def _echo_mode(value: bool | str) -> str:
+    if isinstance(value, bool):
+        return "on" if value else "off"
+    if value != "auto":
+        raise ConfigError(f"config key 'echo_cancellation': \"auto\", true or false, got {value!r}")
+    return value
+
+
+def echo_config_value(mode: str) -> bool | str:
+    """How a mode is written back to config.json."""
+    values: dict[str, bool | str] = {"auto": "auto", "on": True, "off": False}
+    return values[mode]
 
 
 def patched(raw: Mapping[str, Any], updates: Mapping[str, Any]) -> dict[str, Any]:

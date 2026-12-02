@@ -71,6 +71,9 @@ class Tray:
 
         menu.append(self._check("Computer audio", self.cfg.computer_audio, "sources.computer_audio", recording_now))
         menu.append(self._check("Microphone", self.cfg.microphone, "sources.microphone", recording_now))
+        echo_item = Gtk.MenuItem(label="Echo cancellation")
+        echo_item.set_submenu(self._echo_menu(recording_now))
+        menu.append(echo_item)
         video_item = Gtk.MenuItem(label="Video capture")
         video_item.set_submenu(self._video_menu(recording_now))
         menu.append(video_item)
@@ -90,6 +93,23 @@ class Tray:
         self.ind.set_icon_full(ICON_RECORDING if recording_now else ICON_IDLE,
                                "recording" if recording_now else "idle")
         self.tick()
+
+    def _echo_menu(self, locked: bool) -> Gtk.Menu:
+        sub = Gtk.Menu()
+        group: list[Gtk.RadioMenuItem] = []
+        labels = {"auto": "Auto (on for speakers, off for headphones)", "on": "On", "off": "Off"}
+        for mode in config.ECHO_MODES:
+            item = Gtk.RadioMenuItem.new_with_label_from_widget(group[0] if group else None, labels[mode])
+            group.append(item)
+            item.set_active(self.cfg.echo_cancellation == mode)
+            item.set_sensitive(not locked)  # decided at Start, fixed for the recording
+            item.connect("toggled", self._on_echo_toggled, mode)
+            sub.append(item)
+        return sub
+
+    def _on_echo_toggled(self, item: Gtk.RadioMenuItem, mode: str) -> None:
+        if item.get_active():
+            self.save_config({"echo_cancellation": config.echo_config_value(mode)})
 
     def _video_menu(self, locked: bool) -> Gtk.Menu:
         sub = Gtk.Menu()
@@ -175,6 +195,8 @@ class Tray:
     def _status_text(self) -> str:
         if self.rec:
             text = f"Recording {duration.clock(self.rec.elapsed())}"
+            if self.rec.echo_decision:
+                text += f" · {self.rec.echo_decision.label}"
             if self.worker_status:
                 text += f" · {self.worker_status}"
             return text

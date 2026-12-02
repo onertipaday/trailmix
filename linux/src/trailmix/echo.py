@@ -4,10 +4,18 @@ Linux has no per-app voice-processing switch like macOS. The canceller needs
 the playback signal as its reference, so while recording the default output
 is pointed at the canceller's sink (which forwards to the real one) and
 current playback streams are moved there; on stop everything is moved back
-and the module unloaded. Off by default: with headphones it buys nothing.
+and the module unloaded.
+
+In "auto" mode the canceller runs only when the call is heard out loud: the
+output device is classified once, at Start, from what PipeWire reports
+about it (active port type first, then form factor). With headphones there
+is no echo to cancel, and the canceller would only process the mic.
 """
 
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from trailmix.capture import pactl
 
@@ -20,6 +28,65 @@ class EchoSetup:
     module_id: str
     previous_sink: str
     mic_source: str  # what to record the mic from
+
+
+# PulseAudio port types and form factors (PipeWire reports the same names).
+_PRIVATE_PORTS = {"Headphones", "Headset", "Handset", "Earpiece", "Handsfree"}
+_LOUD_PORTS = {"Speaker", "HDMI", "TV", "Car", "HiFi"}
+_PRIVATE_FORMS = {"headphone", "headset", "handset", "hands-free"}
+_LOUD_FORMS = {"speaker", "tv", "car", "hifi", "portable"}
+
+
+@dataclass(frozen=True)
+class Output:
+    """What PipeWire says about the output device the call plays on."""
+
+    name: str
+    port_type: str | None
+    form_factor: str | None
+
+
+@dataclass(frozen=True)
+class Decision:
+    on: bool
+    reason: str
+
+    @property
+    def label(self) -> str:
+        """Short form for the tray status line."""
+        return "echo cancellation " + ("on" if self.on else "off")
+
+
+def output_from_pactl(sinks: Sequence[Mapping[str, Any]], name: str) -> Output | None:
+    """`name` from `pactl -f json list sinks` output; None if there is no such sink."""
+    for sink in sinks:
+        if sink.get("name") != name:
+            continue
+        active = sink.get("active_port")
+        port: Mapping[str, Any] = next((p for p in sink.get("ports") or [] if p.get("name") == active), {})
+        return Output(name, port.get("type"), (sink.get("properties") or {}).get("device.form_factor"))
+    return None
+
+
+def decide(mode: str, output: Output | None) -> Decision:
+    """Whether to run the canceller. `mode`: "auto", "on" or "off" (config)."""
+    if mode == "on":
+        return Decision(True, "set to on")
+    if mode == "off":
+        return Decision(False, "set to off")
+    if output is None:
+        return Decision(False, "auto: output device not found")
+    if output.port_type in _PRIVATE_PORTS:
+        return Decision(False, f"auto: {output.name} plays on port type {output.port_type}")
+    if output.port_type in _LOUD_PORTS:
+        return Decision(True, f"auto: {output.name} plays on port type {output.port_type}")
+    if output.form_factor in _PRIVATE_FORMS:
+        return Decision(False, f"auto: {output.name} is a {output.form_factor}")
+    if output.form_factor in _LOUD_FORMS:
+        return Decision(True, f"auto: {output.name} is a {output.form_factor}")
+    return Decision(False, f"auto: can't tell whether {output.name} is speakers or headphones "
+                           f"(port type {output.port_type or 'none'}, form factor {output.form_factor or 'none'}); "
+                           "set echo_cancellation to true if it is speakers")
 
 
 def load_args(source_master: str, sink_master: str) -> list[str]:
@@ -73,3 +140,7 @@ def remove_stale() -> list[str]:
     for module_id in ids:
         pactl("unload-module", module_id)
     return ids
+
+
+def output_info(sink_name: str) -> Output | None:
+    return output_from_pactl(json.loads(pactl("-f", "json", "list", "sinks")), sink_name)

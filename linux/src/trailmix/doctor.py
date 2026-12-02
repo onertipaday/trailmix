@@ -71,9 +71,12 @@ def run(cfg: Config) -> list[Check]:
 
     def stale_echo() -> Check:
         ids = echo.stale_module_ids()
-        return Check("echo canceller", not ids,
-                     f"left over from a crash: module {', '.join(ids)}" if ids else
-                     ("enabled" if cfg.echo_cancellation else "off"))
+        if ids:
+            return Check("echo canceller", False, f"left over from a crash: module {', '.join(ids)}")
+        sink = cfg.system_sink or capture.default_sink()
+        output = echo.output_info(sink) if cfg.echo_cancellation == "auto" else None
+        d = echo.decide(cfg.echo_cancellation, output)
+        return Check("echo canceller", True, f"would be {'on' if d.on else 'off'} now ({d.reason})")
 
     def screencast() -> Check:
         from trailmix import portal

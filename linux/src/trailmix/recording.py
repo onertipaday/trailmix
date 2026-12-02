@@ -7,6 +7,7 @@ what goes in meta.json) are pure functions at the top; `start` and
 
 import fcntl
 import os
+import subprocess
 import time
 from collections.abc import Sequence
 from contextlib import ExitStack
@@ -18,7 +19,7 @@ from typing import IO, TYPE_CHECKING
 
 from trailmix import capture, duration, echo, paths, portal, session
 from trailmix.config import Config
-from trailmix.log import log
+from trailmix.log import log, session_log
 
 if TYPE_CHECKING:
     from trailmix.video import VideoRecorder
@@ -90,14 +91,22 @@ class AudioPlan:
 
 
 def needs_default_sink(cfg: Config) -> bool:
-    """The output sink is needed for computer audio and as the echo reference."""
-    return cfg.computer_audio or (cfg.echo_cancellation and cfg.microphone)
+    """The output sink is needed for computer audio, as the echo reference,
+    and in auto mode to decide whether there is echo at all."""
+    return cfg.computer_audio or (cfg.microphone and cfg.echo_cancellation != "off")
 
 
-def plan_audio(cfg: Config, mic: str, sink: str) -> AudioPlan:
+def check_mic(mic: str, sources: Sequence[str]) -> None:
+    """A misspelled mic would record silence through the echo canceller
+    (which accepts any name), so it is refused up front."""
+    if mic not in sources:
+        raise ValueError(f"microphone {mic!r} not found (see `pactl list short sources`)")
+
+
+def plan_audio(cfg: Config, mic: str, sink: str, cancel_echo: bool) -> AudioPlan:
     """What ffmpeg records, given the resolved mic source and output sink.
     With echo cancellation the mic is recorded from the canceller's source."""
-    cancel = cfg.echo_cancellation and cfg.microphone
+    cancel = cancel_echo and cfg.microphone
     sources = capture.plan_sources(cfg.microphone, cfg.computer_audio,
                                    echo.EC_SOURCE if cancel else mic, sink)
     return AudioPlan(sources, (mic, sink) if cancel else None)
@@ -146,6 +155,7 @@ class Recording:
     started: datetime
     t0: float  # monotonic clock at start
     sources: dict[str, bool]
+    echo_decision: echo.Decision | None  # None: no microphone
     recorder: capture.Recorder | None
     video: "VideoRecorder | None"
     resources: ExitStack
@@ -181,11 +191,18 @@ class Recording:
 
 
 def start(cfg: Config) -> Recording:
-    """Start recording. Order: portal (the picker may wait on the user, so it
-    comes before the folder exists), video, echo canceller, audio. If any step
-    fails, what was started is undone and a media-free folder removed."""
+    """Start recording. Order: devices and the echo decision (cheap checks
+    first), portal (the picker may wait on the user, so it comes before the
+    folder exists), video, echo canceller, audio. If any step fails, what was
+    started is undone and a media-free folder removed."""
     if not (cfg.microphone or cfg.computer_audio or cfg.video):
         raise ValueError("nothing to record: microphone, computer audio and video are all off")
+    mic = (cfg.mic_source or capture.default_source()) if cfg.microphone else ""
+    if cfg.microphone:
+        check_mic(mic, capture.list_names("sources"))
+    sink = (cfg.system_sink or capture.default_sink()) if needs_default_sink(cfg) else ""
+    decision = _echo_decision(cfg, sink) if cfg.microphone else None
+    plan = plan_audio(cfg, mic, sink, decision is not None and decision.on)
     root = cfg.recordings_dir
     root.mkdir(parents=True, exist_ok=True)
     with ExitStack() as stack:
@@ -196,10 +213,9 @@ def start(cfg: Config) -> Recording:
         session_dir = root / session.session_name(started, {p.name for p in root.iterdir()})
         session_dir.mkdir()
         try:
+            if decision:
+                session_log(session_dir, f"echo cancellation {'on' if decision.on else 'off'} ({decision.reason})")
             video = _start_video(stack, stream, remembered is not None, cfg, session_dir) if stream else None
-            mic = (cfg.mic_source or capture.default_source()) if cfg.microphone else ""
-            sink = (cfg.system_sink or capture.default_sink()) if needs_default_sink(cfg) else ""
-            plan = plan_audio(cfg, mic, sink)
             if plan.echo_masters:
                 stack.callback(_undo_echo, echo.enable(*plan.echo_masters))
             log.info("recording %s: %s", session_dir,
@@ -210,7 +226,17 @@ def start(cfg: Config) -> Recording:
             _remove_if_no_media(session_dir)
             raise
         sources = {"computer_audio": cfg.computer_audio, "microphone": cfg.microphone, "video": cfg.video}
-        return Recording(session_dir, started, t0, sources, recorder, video, stack.pop_all())
+        return Recording(session_dir, started, t0, sources, decision, recorder, video, stack.pop_all())
+
+
+def _echo_decision(cfg: Config, sink: str) -> echo.Decision:
+    if cfg.echo_cancellation != "auto":
+        return echo.decide(cfg.echo_cancellation, None)
+    try:
+        output = echo.output_info(sink)
+    except (subprocess.SubprocessError, ValueError, OSError) as e:  # e.g. a pactl without -f json
+        return echo.Decision(False, f"auto: couldn't read what {sink} is ({e})")
+    return echo.decide("auto", output)
 
 
 Opened = tuple[portal.Stream, ExitStack]

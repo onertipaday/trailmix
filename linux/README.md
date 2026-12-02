@@ -30,7 +30,8 @@ Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14, Intel graphics
 - audio capture, mixing and transcription, on virtual devices playing synthesized speech and on a real microphone;
 - recovery after `kill -9` (tracks kept, offsets rebuilt from the logs);
 - screen and window video, first pick and restored pick, encoded with `vah265enc` (VA-API HEVC);
-- echo cancellation with laptop speakers: about 26 dB less echo in the mic track (see [Echo](#echo)).
+- echo cancellation with laptop speakers: about 26 dB less echo in the mic track (see [Echo](#echo));
+- echo "auto" mode's choice on this laptop's outputs: off for the USB headset, on for the built-in speaker and the HDMI outputs.
 
 Not tested yet: a full real meeting; talking while the other side talks with echo cancellation on; KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
 
@@ -56,6 +57,7 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 
 - **Start / Stop recording.** Sources are locked while recording.
 - **Computer audio / Microphone** toggle independently and are saved to the config.
+- **Echo cancellation**: *Auto* (default), *On* or *Off*; see [Echo](#echo). While recording, the status line shows what was chosen.
 - **Video capture**: *None* or a screen/window. GNOME's own picker chooses which; trailmix never sees the window list. The choice is remembered (portal restore token), so later recordings start without the picker; *Choose screen or window…* picks again. A remembered window can't be restored once its app has restarted, and then the picker comes back.
 - **Stop after**: presets, *Custom…* (`70`, `70m`, `1:10`, `1h10m`; a bare number is minutes). The value is the recording's *total* length. While recording, *Add 15 minutes* / *Add 1 hour* push the end back. The remaining time shows next to the icon, with a notification 5 minutes before the end. Even with no limit, recordings stop after `max_recording_hours` (8 by default; an explicit *Add…* lifts it).
 - **Open / Change recordings folder…**
@@ -109,7 +111,17 @@ The monitor of the default output sink (or `audio.system_sink`): everything any 
 
 ### Echo
 
-With speakers instead of headphones, the mic picks up the far side of a call and the transcript says it twice. `"echo_cancellation": true` loads PipeWire's `module-echo-cancel` (WebRTC AEC) for the duration of the recording. The mic is recorded from the canceller, the default output is pointed at the canceller's sink, and streams playing on the default output are moved there so it has a reference. On stop, everything is moved back and the module unloaded; a canceller left behind by a crash is removed on next start. Off by default: with headphones there is no echo to cancel, and the canceller also processes the mic signal.
+With speakers instead of headphones, the mic picks up the far side of a call and the transcript says it twice. Echo cancellation loads PipeWire's `module-echo-cancel` (WebRTC AEC) for the duration of the recording. The mic is recorded from the canceller, the default output is pointed at the canceller's sink, and streams playing on the default output are moved there so it has a reference. On stop, everything is moved back and the module unloaded; a canceller left behind by a crash is removed on next start.
+
+`"echo_cancellation"` is `"auto"` (default), `true` or `false`. In auto mode trailmix looks, when you press Start, at the output the call will play on (`audio.system_sink`, or the default output) and asks PipeWire what it is:
+
+| PipeWire reports | Example | Canceller |
+|---|---|---|
+| port type Headphones / Headset, or form factor headset / headphone | a USB headset, headphones on the jack | off: nothing comes out into the room |
+| port type Speaker / HDMI, or form factor speaker / tv | laptop speakers, monitor or TV speakers | on |
+| nothing that says either way | virtual sinks, devices that report neither | off; set `true` if it is speakers |
+
+The port type is checked first, so plugging headphones into the laptop's jack counts as headphones even though it is the same sound card as the speakers. The choice, with the reason, goes in `transcript.log` in the session folder; `trailmix doctor` shows what auto would choose right now. It is made once per recording: switching from headset to speakers in the middle of a call doesn't switch the canceller on. Bluetooth devices haven't been tested. A configured `audio.mic_source` that doesn't exist stops the recording before it starts (with the canceller on it would otherwise record silence).
 
 Measured once (laptop speakers at 60%, webcam mic, synthetic speech as the far side): with the canceller off, the far side leaked into `mic.ogg` and the transcript picked up invented words from it; with it on, the mic level during playback dropped by about 26 dB (median −54 → −80 dBFS) and those words were gone. Not yet tested: whether your own voice survives while the far side is talking (double talk), and whether it reduces background noise.
 
@@ -130,7 +142,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
     "providers": ["CPUExecutionProvider"]
   },
   "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
-  "echo_cancellation": false,
+  "echo_cancellation": "auto",
   "max_recording_hours": 8,
   "on_stop": "my-hook"
 }
@@ -162,7 +174,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ## Development
 
 ```sh
-make test          # 73 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
+make test          # 95 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```
