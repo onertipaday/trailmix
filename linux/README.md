@@ -30,10 +30,10 @@ Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14, Intel graphics
 - audio capture, mixing and transcription, on virtual devices playing synthesized speech and on a real microphone;
 - recovery after `kill -9` (tracks kept, offsets rebuilt from the logs);
 - screen and window video, first pick and restored pick, encoded with `vah265enc` (VA-API HEVC);
-- echo cancellation with laptop speakers: about 26 dB less echo in the mic track (see [Echo](#echo));
-- echo "auto" mode's choice on this laptop's outputs: off for the USB headset, on for the built-in speaker and the HDMI outputs.
+- echo cancellation with laptop speakers: the far side removed from the mic track, but your voice garbled while the far side talks (see [Echo](#echo));
+- echo "auto" mode's choice on this laptop: off for the USB headset; with the built-in speaker or HDMI, on for the built-in mic and off for a USB webcam mic.
 
-Not tested yet: a full real meeting; talking while the other side talks with echo cancellation on; KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
+Not tested yet: a full real meeting; KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
 
 ## Requirements
 
@@ -113,17 +113,25 @@ The monitor of the default output sink (or `audio.system_sink`): everything any 
 
 With speakers instead of headphones, the mic picks up the far side of a call and the transcript says it twice. Echo cancellation loads PipeWire's `module-echo-cancel` (WebRTC AEC) for the duration of the recording. The mic is recorded from the canceller, the default output is pointed at the canceller's sink, and streams playing on the default output are moved there so it has a reference. On stop, everything is moved back and the module unloaded; a canceller left behind by a crash is removed on next start.
 
-`"echo_cancellation"` is `"auto"` (default), `true` or `false`. In auto mode trailmix looks, when you press Start, at the output the call will play on (`audio.system_sink`, or the default output) and asks PipeWire what it is:
+`"echo_cancellation"` is `"auto"` (default), `true` or `false`. In auto mode trailmix looks, when you press Start, at the output the call will play on (`audio.system_sink`, or the default output) and at the mic, and asks PipeWire what they are:
 
 | PipeWire reports | Example | Canceller |
 |---|---|---|
-| port type Headphones / Headset, or form factor headset / headphone | a USB headset, headphones on the jack | off: nothing comes out into the room |
-| port type Speaker / HDMI, or form factor speaker / tv | laptop speakers, monitor or TV speakers | on |
-| nothing that says either way | virtual sinks, devices that report neither | off; set `true` if it is speakers |
+| output port type Headphones / Headset, or form factor headset / headphone | a USB headset, headphones on the jack | off: nothing comes out into the room |
+| output port type Speaker / HDMI, or form factor speaker / tv, **and** the mic on the same device | laptop speakers with the built-in mic, a USB speakerphone | on |
+| speakers as above, but the mic is a separate device | laptop speakers with a USB webcam or USB mic | off |
+| nothing that says either way | virtual sinks, devices that report neither | off; set `true` if the mic hears the speakers |
 
-The port type is checked first, so plugging headphones into the laptop's jack counts as headphones even though it is the same sound card as the speakers. The choice, with the reason, goes in `transcript.log` in the session folder; `trailmix doctor` shows what auto would choose right now. It is made once per recording: switching from headset to speakers in the middle of a call doesn't switch the canceller on. Bluetooth devices haven't been tested. A configured `audio.mic_source` that doesn't exist stops the recording before it starts (with the canceller on it would otherwise record silence).
+"Same device" means the same PipeWire `device.name` (the sound card). The output's port type is checked first, so headphones on the laptop's jack count as headphones even though it is the same sound card as the speakers. HDMI outputs belong to the laptop's card, so monitor speakers with the built-in mic count as the same device (not measured). The choice, with the reason, goes in `transcript.log` in the session folder; `trailmix doctor` shows what auto would choose right now. It is made once per recording: switching from headset to speakers in the middle of a call doesn't switch the canceller on. Bluetooth devices haven't been tested. A configured `audio.mic_source` that doesn't exist stops the recording before it starts (with the canceller on it would otherwise record silence).
 
-Measured once (laptop speakers at 60%, webcam mic, synthetic speech as the far side): with the canceller off, the far side leaked into `mic.ogg` and the transcript picked up invented words from it; with it on, the mic level during playback dropped by about 26 dB (median −54 → −80 dBFS) and those words were gone. Not yet tested: whether your own voice survives while the far side is talking (double talk), and whether it reduces background noise.
+Why the mic matters, measured on the test laptop (speakers at 60%, a synthetic voice as the far side, transcribed with the default model):
+
+| | far-side words in the raw mic's transcript | your sentence alone, canceller on | your sentence while the far side talks, raw / canceller on |
+|---|---|---|---|
+| built-in mic | 80 of 106 | | |
+| USB webcam mic (C920) | 0 of 106 | 19 of 20 words | 32 of 40 / 2 of 40 |
+
+The built-in mic sits next to the speakers and, without the canceller, would put most of the far side into your transcript (the canceller itself wasn't measured on it). On the webcam mic the canceller takes the far side down from about −53 to −88 dBFS, but there it was already too quiet for the transcriber to pick up, so the canceller only costs: while the far side is talking it suppresses your voice too, and what you say over them comes out garbled. Turning off WebRTC's noise suppression and gain control (13 of 40) or using its mobile mode (0 of 40) doesn't fix that (these three ran side by side on the same take; in a separate run with trailmix's own canceller alone, the first reading over the far side was garbled and the second came through mostly intact); the suppression is part of the echo canceller. Talking over the far side with the built-in mic and the canceller on hasn't been measured, but the same suppression applies.
 
 ## Config
 
@@ -174,7 +182,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ## Development
 
 ```sh
-make test          # 95 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
+make test          # 99 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```

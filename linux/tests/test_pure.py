@@ -433,52 +433,74 @@ def test_echo_config_value_roundtrips():
         assert config.from_dict(raw).echo_cancellation == mode
 
 
-# Trimmed from `pactl -f json list sinks` on the test laptop.
+# Trimmed from `pactl -f json list sinks` / `sources` on the test laptop.
+LAPTOP, H340, C920 = "alsa_card.pci-skl_hda_dsp_generic", "alsa_card.usb-Logitech_H340", "alsa_card.usb-C920"
 SINKS = [
     {"name": "alsa_output.usb-Logitech_H340", "active_port": "analog-output",
      "ports": [{"name": "analog-output", "type": "Analog"}],
-     "properties": {"device.form_factor": "headset", "device.bus": "usb"}},
+     "properties": {"device.form_factor": "headset", "device.bus": "usb", "device.name": H340}},
     {"name": "alsa_output.pci.HiFi__Speaker__sink", "active_port": "[Out] Speaker",
-     "ports": [{"name": "[Out] Speaker", "type": "Speaker"}], "properties": {"device.bus": "pci"}},
+     "ports": [{"name": "[Out] Speaker", "type": "Speaker"}], "properties": {"device.bus": "pci", "device.name": LAPTOP}},
     {"name": "alsa_output.pci.HiFi__HDMI1__sink", "active_port": "[Out] HDMI1",
-     "ports": [{"name": "[Out] HDMI1", "type": "HDMI"}], "properties": {}},
+     "ports": [{"name": "[Out] HDMI1", "type": "HDMI"}], "properties": {"device.name": LAPTOP}},
     {"name": "alsa_output.pci.jack", "active_port": "[Out] Headphones",
      "ports": [{"name": "[Out] Speaker", "type": "Speaker"}, {"name": "[Out] Headphones", "type": "Headphones"}],
-     "properties": {"device.form_factor": "internal"}},
+     "properties": {"device.form_factor": "internal", "device.name": LAPTOP}},
     {"name": "usb_dac", "active_port": "analog-output",
      "ports": [{"name": "analog-output", "type": "Analog"}], "properties": {}},
 ]
+SOURCES = [
+    {"name": "alsa_input.pci.HiFi__Mic1__source", "properties": {"device.name": LAPTOP}},
+    {"name": "alsa_input.usb-C920", "properties": {"device.form_factor": "webcam", "device.name": C920}},
+    {"name": "alsa_input.usb-Logitech_H340", "properties": {"device.form_factor": "headset", "device.name": H340}},
+    {"name": "virtual_mic", "properties": {}},
+]
+BUILTIN_MIC = echo.mic_from_pactl(SOURCES, "alsa_input.pci.HiFi__Mic1__source")
 
 
-def test_output_from_pactl_reads_active_port_and_form_factor():
+def test_output_and_mic_from_pactl():
     out = echo.output_from_pactl(SINKS, "alsa_output.pci.jack")
-    assert out == echo.Output("alsa_output.pci.jack", "Headphones", "internal")
+    assert out == echo.Output("alsa_output.pci.jack", "Headphones", "internal", LAPTOP)
     assert echo.output_from_pactl(SINKS, "missing") is None
+    assert echo.mic_from_pactl(SOURCES, "alsa_input.usb-C920") == echo.Mic("alsa_input.usb-C920", C920)
+    assert echo.mic_from_pactl(SOURCES, "missing") is None
 
 
 @pytest.mark.parametrize("sink,on", [
     ("alsa_output.usb-Logitech_H340", False),        # form factor headset
-    ("alsa_output.pci.HiFi__Speaker__sink", True),   # port type Speaker
-    ("alsa_output.pci.HiFi__HDMI1__sink", True),     # monitor or TV speakers
+    ("alsa_output.pci.HiFi__Speaker__sink", True),   # port type Speaker, mic on the same card
+    ("alsa_output.pci.HiFi__HDMI1__sink", True),     # monitor or TV speakers, same card as the mic
     ("alsa_output.pci.jack", False),                 # port type beats form factor
     ("usb_dac", False),                              # can't tell: off
     ("missing", False),
 ])
-def test_decide_auto(sink, on):
-    d = echo.decide("auto", echo.output_from_pactl(SINKS, sink))
+def test_decide_auto_with_the_builtin_mic(sink, on):
+    d = echo.decide("auto", echo.output_from_pactl(SINKS, sink), BUILTIN_MIC)
     assert d.on is on and d.reason.startswith("auto:")
 
 
+@pytest.mark.parametrize("mic,on,says", [
+    ("alsa_input.pci.HiFi__Mic1__source", True, "part of the same device"),
+    ("alsa_input.usb-C920", False, "alsa_input.usb-C920 is a separate device"),   # measured: no echo reaches it
+    ("virtual_mic", False, "set echo_cancellation to true if the mic hears"),     # no device.name: can't tell
+    ("missing", False, "can't tell whether the mic"),
+])
+def test_decide_auto_on_speakers_needs_the_mic_on_the_same_device(mic, on, says):
+    speaker = echo.output_from_pactl(SINKS, "alsa_output.pci.HiFi__Speaker__sink")
+    d = echo.decide("auto", speaker, echo.mic_from_pactl(SOURCES, mic))
+    assert d.on is on and says in d.reason
+
+
 def test_decide_unknown_says_how_to_override():
-    d = echo.decide("auto", echo.output_from_pactl(SINKS, "usb_dac"))
+    d = echo.decide("auto", echo.output_from_pactl(SINKS, "usb_dac"), BUILTIN_MIC)
     assert "set echo_cancellation to true" in d.reason
 
 
-def test_decide_explicit_modes_ignore_the_device():
+def test_decide_explicit_modes_ignore_the_devices():
     speaker = echo.output_from_pactl(SINKS, "alsa_output.pci.HiFi__Speaker__sink")
-    assert not echo.decide("off", speaker).on
-    assert echo.decide("on", None).on
-    assert echo.decide("on", None).label == "echo cancellation on"
+    assert not echo.decide("off", speaker, BUILTIN_MIC).on
+    assert echo.decide("on", None, None).on
+    assert echo.decide("on", None, None).label == "echo cancellation on"
 
 
 def test_auto_falls_back_to_off_when_pactl_cannot_describe_the_output(monkeypatch):
@@ -488,5 +510,5 @@ def test_auto_falls_back_to_off_when_pactl_cannot_describe_the_output(monkeypatc
         raise subprocess.CalledProcessError(1, ["pactl", "-f", "json"])
 
     monkeypatch.setattr(echo, "output_info", old_pactl)
-    d = recording._echo_decision(config.from_dict({}), "sink0")
-    assert not d.on and "couldn't read what sink0 is" in d.reason
+    d = recording._echo_decision(config.from_dict({}), "sink0", "mic0")
+    assert not d.on and "couldn't read what sink0 and mic0 are" in d.reason

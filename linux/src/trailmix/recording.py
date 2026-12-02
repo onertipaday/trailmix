@@ -201,7 +201,7 @@ def start(cfg: Config) -> Recording:
     if cfg.microphone:
         check_mic(mic, capture.list_names("sources"))
     sink = (cfg.system_sink or capture.default_sink()) if needs_default_sink(cfg) else ""
-    decision = _echo_decision(cfg, sink) if cfg.microphone else None
+    decision = _echo_decision(cfg, sink, mic) if cfg.microphone else None
     plan = plan_audio(cfg, mic, sink, decision is not None and decision.on)
     root = cfg.recordings_dir
     root.mkdir(parents=True, exist_ok=True)
@@ -229,14 +229,14 @@ def start(cfg: Config) -> Recording:
         return Recording(session_dir, started, t0, sources, decision, recorder, video, stack.pop_all())
 
 
-def _echo_decision(cfg: Config, sink: str) -> echo.Decision:
+def _echo_decision(cfg: Config, sink: str, mic: str) -> echo.Decision:
     if cfg.echo_cancellation != "auto":
-        return echo.decide(cfg.echo_cancellation, None)
+        return echo.decide(cfg.echo_cancellation, None, None)
     try:
-        output = echo.output_info(sink)
+        output, mic_info = echo.output_info(sink), echo.mic_info(mic)
     except (subprocess.SubprocessError, ValueError, OSError) as e:  # e.g. a pactl without -f json
-        return echo.Decision(False, f"auto: couldn't read what {sink} is ({e})")
-    return echo.decide("auto", output)
+        return echo.Decision(False, f"auto: couldn't read what {sink} and {mic} are ({e})")
+    return echo.decide("auto", output, mic_info)
 
 
 Opened = tuple[portal.Stream, ExitStack]

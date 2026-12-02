@@ -73,9 +73,10 @@ def run(cfg: Config) -> list[Check]:
         ids = echo.stale_module_ids()
         if ids:
             return Check("echo canceller", False, f"left over from a crash: module {', '.join(ids)}")
-        sink = cfg.system_sink or capture.default_sink()
-        output = echo.output_info(sink) if cfg.echo_cancellation == "auto" else None
-        d = echo.decide(cfg.echo_cancellation, output)
+        auto = cfg.echo_cancellation == "auto"
+        output = echo.output_info(cfg.system_sink or capture.default_sink()) if auto else None
+        mic = echo.mic_info(cfg.mic_source or capture.default_source()) if auto else None
+        d = echo.decide(cfg.echo_cancellation, output, mic)
         return Check("echo canceller", True, f"would be {'on' if d.on else 'off'} now ({d.reason})")
 
     def screencast() -> Check:
