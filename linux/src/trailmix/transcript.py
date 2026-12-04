@@ -1,5 +1,6 @@
 """Transcript data and rendering (pure). Same schema as upstream transcript.json."""
 
+import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,29 @@ def from_track(
         for s, e, t in raw
         if t.strip()
     ]
+
+
+# Parakeet detects the language per segment, so in a non-English call a short
+# backchannel ("sì", "mh") often comes out as English: "Yeah", "See", "Mm-hmm".
+# On a 50-minute Italian call ~200 of 547 segments were such fillers. Only
+# content-free words: "yes", "no", "so" and "sure" can be answers and stay.
+FILLERS = frozenset({
+    "yeah", "yep", "okay", "ok", "alright", "right", "really", "see", "say",
+    "oh", "ah", "eh", "uh", "um", "hm", "hmm", "mm", "mmm", "mm-hmm", "uh-huh", "huh",
+})
+
+
+def is_filler(text: str) -> bool:
+    """True when every word of the segment is a filler."""
+    words = re.findall(r"[\w'-]+", text.lower())
+    return bool(words) and all(w in FILLERS for w in words)
+
+
+def drop_fillers(segments: Iterable[Segment]) -> tuple[list[Segment], int]:
+    """(segments without the filler-only ones, how many were dropped)."""
+    segs = list(segments)
+    kept = [s for s in segs if not is_filler(s.text)]
+    return kept, len(segs) - len(kept)
 
 
 def merge(per_track: Mapping[str, Iterable[Segment]]) -> list[Segment]:

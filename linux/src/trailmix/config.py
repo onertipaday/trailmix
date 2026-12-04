@@ -31,6 +31,7 @@ class Config:
     mic_source: str | None = None  # PulseAudio/PipeWire source name; None = default
     system_sink: str | None = None  # sink whose monitor is "computer audio"; None = default
     transcription_enabled: bool = True
+    drop_fillers: bool = True  # transcript.drop_fillers
     model: str = DEFAULT_MODEL
     quantization: str | None = None  # None = full precision (fp32), else e.g. "int8"
     providers: tuple[str, ...] = ("CPUExecutionProvider",)
@@ -103,6 +104,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         mic_source=_get(d, "audio.mic_source", str, None),
         system_sink=_get(d, "audio.system_sink", str, None),
         transcription_enabled=_get(d, "transcription.enabled", bool, True),
+        drop_fillers=_get(d, "transcription.drop_fillers", bool, True),
         model=_get(d, "transcription.model", str, DEFAULT_MODEL),
         quantization=None if quantization == "fp32" else quantization,
         providers=tuple(str(p) for p in providers),

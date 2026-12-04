@@ -47,7 +47,8 @@ def recover_meta(session_dir: Path) -> session.Meta:
     return meta
 
 
-def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recognizer, model: str) -> int:
+def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recognizer, model: str,
+               drop_fillers: bool) -> int:
     per_track: dict[str, list[transcript.Segment]] = {}
     for track, fname in session.audio_files(meta).items():
         path = session_dir / fname
@@ -64,6 +65,9 @@ def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recogniz
     if not per_track:
         raise RuntimeError("every track failed to transcribe")
     segments = transcript.merge(per_track)
+    if drop_fillers:
+        segments, dropped = transcript.drop_fillers(segments)
+        session_log(session_dir, f"dropped {dropped} filler-only segments (transcription.drop_fillers)")
     created = datetime.now().astimezone().isoformat(timespec="seconds")
     # Readable file first, JSON last: transcript.json is the "done" marker.
     readable = transcript.render(segments, session_dir.name)
@@ -103,7 +107,7 @@ def finish(session_dir: Path, cfg: Config, get_engine: Callable[[], engine.Recog
         status("Loading model…")
         recognize = get_engine()
         status(f"Transcribing {session_dir.name}…")
-        n = transcribe(session_dir, meta, recognize, cfg.model)
+        n = transcribe(session_dir, meta, recognize, cfg.model, cfg.drop_fillers)
         transcribed = True
         notify("trailmix: transcript ready", f"{session_dir.name}: {n} segments", open_dir=session_dir)
     if cfg.on_stop and (transcribed or state is not session.State.DONE):

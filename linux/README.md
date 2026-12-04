@@ -150,6 +150,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
     "engine": "parakeet",
     "model": "nemo-parakeet-tdt-0.6b-v3",
     "quantization": "fp32",
+    "drop_fillers": true,
     "providers": ["CPUExecutionProvider"]
   },
   "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
@@ -163,6 +164,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 - `audio.mic_source` / `audio.system_sink`: PulseAudio names (`pactl list short sources|sinks`); `null` follows the current defaults at the moment recording starts.
 - `transcription.model`: any onnx-asr model id. The default `nemo-parakeet-tdt-0.6b-v3` is multilingual (European languages, Italian included) and detects the language per segment; `nemo-parakeet-tdt-0.6b-v2` is the English-only model upstream uses.
 - `transcription.quantization`: `"fp32"` (default, full precision, ~2.5 GB) or `"int8"` (~0.67 GB). Measured with v3 on Italian speech: on a 50-minute call int8 transcribed 7-9% fewer words than fp32, mostly dropped words; on 150 words read aloud through a headset the word error rate was 12.0% (fp32) vs 13.3% (int8). On a 5-minute clip (20-core laptop CPU) int8 was ~20% faster (27 s vs 32.5 s) and peaked at 2.3 GB of RAM vs 3.4 GB. Both models sometimes transcribe short Italian backchannels as English ("Yeah", "See").
+- `transcription.drop_fillers`: `true` (default) removes segments made only of fillers ("Yeah", "Okay", "Mm-hmm", "Uh", "See"...); the number removed goes to `transcript.log`. Parakeet picks the language per segment, so short Italian backchannels often come out as English fillers: on a 50-minute Italian call this removed 113 of 547 segments, all fillers, and kept the short real replies ("Sì, sì", "No", "Perfetto", "Va bene"). "Yes", "no", "so" and "sure" are kept: they can be answers. Canary 1B v2, which onnx-asr can force to Italian, removed the fillers at the source but made content errors Parakeet did not ("melo" → "mail", an invented phrase) and was 2.6× slower, so it is not used.
 - `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this: once loaded (2-3 s for v3 fp32; longer the first time, while it is read from disk), 5 minutes of speech transcribes in about 30 s on a laptop CPU.
 - `on_stop`: command run with the session folder as its last argument, after the transcript is written (or after the mix if transcription is off).
 - `capture.mode`: `none` or `screen`. Which screen or window is not config: it is the portal's remembered choice (`~/.local/state/trailmix/screencast.json`).
@@ -187,7 +189,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ## Development
 
 ```sh
-make test          # 109 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~9 s
+make test          # 131 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~9 s
 make lint          # ruff, pinned in the dev group
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s

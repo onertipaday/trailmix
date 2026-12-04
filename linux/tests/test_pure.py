@@ -513,3 +513,31 @@ def test_auto_falls_back_to_off_when_pactl_cannot_describe_the_output(monkeypatc
     monkeypatch.setattr(echo, "output_info", old_pactl)
     d = recording._echo_decision(config.from_dict({}), "sink0", "mic0")
     assert not d.on and "couldn't read what sink0 and mic0 are" in d.reason
+
+
+# --- filler segments -------------------------------------------------------------
+
+
+def _seg(text: str) -> transcript.Segment:
+    return transcript.Segment("mic", 0, 500, text)
+
+
+@pytest.mark.parametrize("text", ["Yeah.", "Mm-hmm.", "okay", "Yeah, yeah.", "See.", "Say.", "Uh, mm.", "Right?", "Oh.", "Hm.", "Alright."])
+def test_filler_only_segments_are_fillers(text):
+    assert transcript.is_filler(text)
+
+
+@pytest.mark.parametrize("text", ["Sì.", "No.", "Perfetto.", "Va bene.", "Yes.", "Yeah, so we start", "So.", "Sure.", ""])
+def test_real_short_replies_are_kept(text):
+    assert not transcript.is_filler(text)
+
+
+def test_drop_fillers_keeps_order_and_counts():
+    segs = [_seg("Yeah."), _seg("Sì, sì."), _seg("Mm-hmm."), _seg("Perfetto.")]
+    kept, dropped = transcript.drop_fillers(segs)
+    assert [s.text for s in kept] == ["Sì, sì.", "Perfetto."] and dropped == 2
+
+
+def test_config_drop_fillers():
+    assert config.from_dict({}).drop_fillers
+    assert not config.from_dict({"transcription": {"drop_fillers": False}}).drop_fillers
