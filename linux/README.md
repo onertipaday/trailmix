@@ -47,7 +47,7 @@ Not tested yet: a full real meeting; KDE Plasma or other portal backends; X11 se
 
 ## Install notes
 
-The [quick start](#quick-start) is the whole install. `make install` puts a `trailmix` symlink in `~/.local/bin` and an entry in the app grid; `make autostart` also starts the tray at login; `make uninstall` removes all of them. The model (Parakeet v3 int8 + Silero VAD) is cached in `~/.cache/huggingface`.
+The [quick start](#quick-start) is the whole install. `make install` puts a `trailmix` symlink in `~/.local/bin` and an entry in the app grid; `make autostart` also starts the tray at login; `make uninstall` removes all of them. The model (Parakeet v3 fp32 + Silero VAD) is cached in `~/.cache/huggingface`.
 
 The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. That is the usual arrangement for GTK apps, and it ties the venv to the system Python's minor version: after a Fedora upgrade that moves `/usr/bin/python3` to a new minor version (say 3.14 to 3.15), the installed `trailmix` stops starting until you run `make install` (or `make venv`) again in this folder. The Makefile notices the version change and rebuilds the venv by itself.
 
@@ -146,7 +146,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
     "enabled": true,
     "engine": "parakeet",
     "model": "nemo-parakeet-tdt-0.6b-v3",
-    "quantization": "int8",
+    "quantization": "fp32",
     "providers": ["CPUExecutionProvider"]
   },
   "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
@@ -158,8 +158,8 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 
 - `audio.mic_source` / `audio.system_sink`: PulseAudio names (`pactl list short sources|sinks`); `null` follows the current defaults at the moment recording starts.
 - `transcription.model`: any onnx-asr model id. The default `nemo-parakeet-tdt-0.6b-v3` is multilingual (European languages, Italian included) and detects the language per segment; `nemo-parakeet-tdt-0.6b-v2` is the English-only model upstream uses.
-- `transcription.quantization`: `"int8"` (default, ~0.64 GB) or `"fp32"` (full precision; ~2.4 GB download measured for v2). On synthetic English and Italian test sentences v3 int8 was word-accurate; check it on your own audio if accuracy matters more than size.
-- `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this: once loaded (a few seconds for v3 int8; longer the first time, while it is read from disk), a 25 s session transcribes in a few seconds on a laptop CPU. v3 int8 peaked at ~1.2 GB of RAM in a test run.
+- `transcription.quantization`: `"fp32"` (default, full precision, ~2.5 GB) or `"int8"` (~0.67 GB). Measured with v3 on Italian speech: on a 50-minute call int8 transcribed 7-9% fewer words than fp32, mostly dropped words; on 150 words read aloud through a headset the word error rate was 12.0% (fp32) vs 13.3% (int8). On a 5-minute clip (20-core laptop CPU) int8 was ~20% faster (27 s vs 32.5 s) and peaked at 2.3 GB of RAM vs 3.4 GB. Both models sometimes transcribe short Italian backchannels as English ("Yeah", "See").
+- `transcription.providers`: onnxruntime execution providers. CUDA needs `uv sync --extra gpu` and a matching CUDA/cuDNN runtime; CPU is fast enough for this: once loaded (2-3 s for v3 fp32; longer the first time, while it is read from disk), 5 minutes of speech transcribes in about 30 s on a laptop CPU.
 - `on_stop`: command run with the session folder as its last argument, after the transcript is written (or after the mix if transcription is off).
 - `capture.mode`: `none` or `screen`. Which screen or window is not config: it is the portal's remembered choice (`~/.local/state/trailmix/screencast.json`).
 - `capture.fps`: 1-60, default 30. `capture.codec`: `hevc` (default; about half the size of H.264, but some players, e.g. Windows without the HEVC extension, can't open it) or `h264`.
@@ -174,7 +174,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 | ScreenCaptureKit system audio | PipeWire/PulseAudio monitor of the output sink, via ffmpeg |
 | AVAudioEngine mic + voice processing | PulseAudio source via ffmpeg; optional `module-echo-cancel` (WebRTC) |
 | CAF tracks (survive `kill -9`) | Ogg/Opus tracks (same property: no index to finalize) |
-| FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** int8 ONNX via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
+| FluidAudio Parakeet TDT v2 (Core ML, English) | Parakeet TDT 0.6B **v3** ONNX (fp32 by default) via [onnx-asr](https://github.com/istupakov/onnx-asr) + Silero VAD (multilingual, Italian included) |
 | ScreenCaptureKit video, `SCRecordingOutput` | xdg-desktop-portal ScreenCast (GNOME's picker) → PipeWire → GStreamer, HEVC on VA-API/NVENC |
 | NSStatusItem menu bar | AyatanaAppIndicator3 tray (GTK 3) |
 | `~/Library/Logs/trailmix.log` | `~/.local/state/trailmix/trailmix.log` |

@@ -45,12 +45,13 @@ def test_config_defaults():
     assert cfg.microphone and cfg.computer_audio and cfg.transcription_enabled
     assert cfg.echo_cancellation == "auto"
     assert cfg.max_recording_hours == 8
-    assert cfg.model == "nemo-parakeet-tdt-0.6b-v3" and cfg.quantization == "int8"
+    assert cfg.model == "nemo-parakeet-tdt-0.6b-v3" and cfg.quantization is None  # fp32
 
 
-def test_config_fp32_means_no_quantization():
+def test_config_quantization_names():
     assert config.from_dict({"transcription": {"quantization": "fp32"}}).quantization is None
-    assert config.from_dict({"transcription": {"quantization": None}}).quantization == "int8"
+    assert config.from_dict({"transcription": {"quantization": None}}).quantization is None
+    assert config.from_dict({"transcription": {"quantization": "int8"}}).quantization == "int8"
 
 
 def test_config_reads_nested_and_expands_home():

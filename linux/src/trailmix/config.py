@@ -15,9 +15,11 @@ from typing import Any
 
 from trailmix import paths
 
-# Multilingual (Italian included) and int8: ~0.64 GB instead of v2 fp32's ~2.4 GB.
+# Multilingual (Italian included). fp32 over int8: on a real Italian call int8
+# dropped 7-9% of the words fp32 kept; fp32 costs ~2.5 GB vs ~0.67 GB on disk
+# and ~20% more CPU time (README, Config).
 DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v3"
-DEFAULT_QUANTIZATION = "int8"
+DEFAULT_QUANTIZATION = "fp32"
 ECHO_MODES = ("auto", "on", "off")  # config.json: "auto", true or false
 
 
@@ -30,7 +32,7 @@ class Config:
     system_sink: str | None = None  # sink whose monitor is "computer audio"; None = default
     transcription_enabled: bool = True
     model: str = DEFAULT_MODEL
-    quantization: str | None = DEFAULT_QUANTIZATION  # None = full precision (fp32)
+    quantization: str | None = None  # None = full precision (fp32), else e.g. "int8"
     providers: tuple[str, ...] = ("CPUExecutionProvider",)
     echo_cancellation: str = "auto"  # one of ECHO_MODES
     video: bool = False  # capture.mode == "screen": record a monitor or window too
