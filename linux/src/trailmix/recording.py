@@ -289,7 +289,7 @@ def _close_stream(stream: portal.Stream) -> None:
 def _undo_echo(setup: echo.EchoSetup) -> None:
     try:
         echo.disable(setup)
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - cleanup path: warn, and remove_stale() retries next start
         log.warning("could not undo echo cancellation routing: %s", e)
 
 

@@ -32,6 +32,7 @@ def decode(path: Path) -> Wave:
         ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-i", str(path),
          "-ac", "1", "-ar", str(SAMPLE_RATE), "-f", "f32le", "-"],
         capture_output=True,
+        check=False,  # returncode handled below, with ffmpeg's message
     )
     if proc.returncode != 0:
         raise RuntimeError(f"can't decode {path.name}: {proc.stderr.decode(errors='replace').strip()[-300:]}")

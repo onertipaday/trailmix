@@ -17,9 +17,9 @@ from pathlib import Path
 import gi
 
 gi.require_version("Gst", "1.0")
-from gi.repository import GLib, Gst  # noqa: E402
+from gi.repository import GLib, Gst
 
-from trailmix import session  # noqa: E402
+from trailmix import session
 
 Gst.init(None)
 

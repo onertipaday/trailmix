@@ -30,9 +30,12 @@ def recover_meta(session_dir: Path) -> session.Meta:
         order = [t for t in ("mic", "system") if t in tracks]  # same order record_command uses
         starts = capture.track_starts(order, capture.input_starts(log_path.read_text()))
     video_log = session_dir / session.VIDEO_LOG
-    if "video" in tracks and video_log.is_file():
-        if (first := session.first_frame_wallclock(video_log.read_text())) is not None:
-            starts["video"] = first
+    if (
+        "video" in tracks
+        and video_log.is_file()
+        and (first := session.first_frame_wallclock(video_log.read_text())) is not None
+    ):
+        starts["video"] = first
     offsets = capture.start_offsets_ms(list(tracks), starts)
     try:
         started = datetime.strptime(session_dir.name[:15], session.NAME_FORMAT).astimezone()
@@ -54,7 +57,7 @@ def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recogniz
         session_log(session_dir, f"transcribing {fname}")
         try:
             raw = recognize(engine.decode(path))
-        except Exception as e:  # one bad track must not lose the other
+        except Exception as e:  # noqa: BLE001 - one bad track must not lose the other
             session_log(session_dir, f"skipping {fname}: {e}")
             continue
         per_track[track] = transcript.from_track(track, raw, meta.start_offset_ms.get(track, 0))
@@ -151,7 +154,7 @@ class Worker:
             d = self._queue.get()
             try:
                 finish(d, self._get_config(), self.engine, self._status)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - worker thread must survive; logged and notified
                 session_log(d, f"failed: {e}")
                 notify("trailmix: processing failed", f"{d.name}, see {session.TRANSCRIPT_LOG}", open_dir=d)
             finally:

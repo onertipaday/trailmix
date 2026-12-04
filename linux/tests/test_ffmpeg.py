@@ -2,7 +2,7 @@
 
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -28,7 +28,7 @@ def _onset(wave, sr=engine.SAMPLE_RATE, thresh=0.05):
 def test_mix_aligns_tracks_by_offset(tmp_path):
     _tone(tmp_path / "mic.ogg", 440, 1.0, 1)
     _tone(tmp_path / "system.ogg", 880, 1.0, 2)
-    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
     meta = session.Meta(t, t, dict(session.TRACK_FILES), {"mic": 0, "system": 1500},
                         {"microphone": True, "computer_audio": True})
     out = mixdown.mix_session(tmp_path, meta)

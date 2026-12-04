@@ -39,7 +39,7 @@ def _parse(s: str) -> int | None:
 
 def describe(seconds: float) -> str:
     """`4200` -> `1 hour 10 minutes`."""
-    total = int(round(seconds))
+    total = round(seconds)
     h, rem = divmod(total, 3600)
     m, s = divmod(rem, 60)
     parts = [

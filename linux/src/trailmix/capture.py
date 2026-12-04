@@ -13,7 +13,7 @@ difference between those is each track's start offset.
 import re
 import signal
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -107,14 +107,23 @@ def list_names(kind: str) -> list[str]:
 _PR_SET_PDEATHSIG = 1
 
 
-def _die_with_parent() -> None:
-    """In the ffmpeg child: get SIGINT (a clean, finalizing stop) if trailmix dies.
-
-    Without this a kill -9 of trailmix leaves ffmpeg recording forever.
-    """
+def _libc_prctl() -> Callable[..., int]:
     import ctypes
 
-    ctypes.CDLL("libc.so.6", use_errno=True).prctl(_PR_SET_PDEATHSIG, signal.SIGINT)
+    return ctypes.CDLL("libc.so.6", use_errno=True).prctl
+
+
+def _die_with_parent(prctl: Callable[..., int]) -> Callable[[], None]:
+    """preexec_fn for the ffmpeg child: get SIGINT (a clean, finalizing stop) if trailmix dies.
+
+    Without this a kill -9 of trailmix leaves ffmpeg recording forever.
+    prctl is resolved in the parent: loading a library between fork and exec
+    can deadlock when another thread (the tray's worker) held the loader lock.
+    """
+    def preexec() -> None:
+        prctl(_PR_SET_PDEATHSIG, signal.SIGINT)
+
+    return preexec
 
 
 class Recorder:
@@ -132,7 +141,7 @@ class Recorder:
         self.proc = subprocess.Popen(
             record_command(self.sources, session_dir),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=self._log,
-            preexec_fn=_die_with_parent,
+            preexec_fn=_die_with_parent(_libc_prctl()),  # noqa: PLW1509 - only a prctl call, see _die_with_parent
             start_new_session=True,  # terminal Ctrl-C reaches trailmix only; it stops ffmpeg itself
         )
 

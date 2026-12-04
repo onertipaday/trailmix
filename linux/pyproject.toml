@@ -19,7 +19,10 @@ gpu = ["onnxruntime-gpu>=1.20"]
 trailmix = "trailmix.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = [
+    "pytest>=8",
+    "ruff==0.17.6",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -30,3 +33,8 @@ packages = ["src/trailmix"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+# Pinned ruff (dev group) with its default rules; 120 matches the existing code
+# and keeps isort from wrapping one-line imports.
+line-length = 120

@@ -10,7 +10,7 @@ HERE          := $(abspath .)
 # e.g. python3.14: a venv only works with the Python minor version it was built on.
 PY_NAME       := $(notdir $(realpath $(SYSTEM_PYTHON)))
 
-.PHONY: check-python venv test install uninstall autostart doctor run record clean
+.PHONY: check-python venv test lint install uninstall autostart doctor run record clean
 
 $(VENV)/pyvenv.cfg:
 	uv venv --python $(SYSTEM_PYTHON) --system-site-packages $(VENV)
@@ -26,6 +26,9 @@ venv: check-python $(VENV)/pyvenv.cfg
 
 test: venv
 	uv run --frozen pytest -q
+
+lint: venv
+	uv run --frozen ruff check src tests
 
 install: venv
 	mkdir -p $(BIN_DIR) $(APPS_DIR)

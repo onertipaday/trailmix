@@ -3,12 +3,12 @@
 import shutil
 import subprocess
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
 video = pytest.importorskip("trailmix.video")
-from trailmix import capture, mixdown, session  # noqa: E402
+from trailmix import capture, mixdown, session
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
@@ -46,7 +46,7 @@ def test_record_stop_then_remux_with_audio(tmp_path):
 
     subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=f=440:d=3",
                     "-c:a", "aac", str(tmp_path / session.MIXED_AUDIO)], check=True)
-    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
     meta = session.Meta(t, t + timedelta(seconds=3), {"video": session.VIDEO}, {"video": 500}, {})
     out = mixdown.remux_video(tmp_path, meta)
     streams = _probe(out, "stream=codec_type,codec_tag_string,start_time")

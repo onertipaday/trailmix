@@ -91,7 +91,7 @@ def _cleanup_stale_echo() -> None:
     try:
         if ids := echo.remove_stale():
             log.warning("removed echo canceller left by a crashed run: module %s", ", ".join(ids))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort cleanup, must not block startup
         log.warning("could not check for a stale echo canceller: %s", e)
 
 
@@ -106,7 +106,7 @@ def cmd_process(args: argparse.Namespace) -> int:
     for d in dirs:
         try:
             jobs.finish(d, cfg, get, _print_status)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad session must not stop the batch; counted in the exit code
             log.error("%s: %s", d, e)
             failed += 1
     return 1 if failed else 0

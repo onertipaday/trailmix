@@ -72,7 +72,7 @@ def probe_duration(path: Path) -> float:
     # end with stream copy (no decoding) and take the last timestamp.
     log = subprocess.run(
         ["ffmpeg", "-hide_banner", "-nostdin", "-i", str(path), "-map", "0", "-c", "copy", "-f", "null", "-"],
-        capture_output=True, text=True,
+        capture_output=True, text=True, check=False,  # only the progress log is needed
     ).stderr
     times = re.findall(r"time=(\d+):(\d+):([\d.]+)", log)
     if not times:
@@ -89,7 +89,7 @@ def mix_session(session_dir: Path, meta: session.Meta) -> Path:
     ]
     tmp = session_dir / session.MIX_TEMP
     final = session_dir / session.MIXED_AUDIO
-    proc = subprocess.run(mix_command(inputs, tmp), capture_output=True, text=True)
+    proc = subprocess.run(mix_command(inputs, tmp), capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"ffmpeg mix failed: {proc.stderr.strip()[-500:]}")
@@ -119,7 +119,7 @@ def remux_video(session_dir: Path, meta: session.Meta) -> Path:
     final = session_dir / session.MIXED_VIDEO
     cmd = remux_command(video, meta.start_offset_ms.get("video", 0), video_codec(video),
                         audio if audio.is_file() else None, tmp)
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"ffmpeg remux failed: {proc.stderr.strip()[-500:]}")

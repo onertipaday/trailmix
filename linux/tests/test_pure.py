@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -119,7 +119,7 @@ def test_classify(names, enabled, state):
 
 
 def test_meta_roundtrip_and_recovered():
-    tz = timezone.utc
+    tz = UTC
     m = session.Meta(datetime(2026, 1, 1, tzinfo=tz), datetime(2026, 1, 1, 0, 1, 5, tzinfo=tz),
                      {"mic": "mic.ogg"}, {"mic": 0}, {"microphone": True, "computer_audio": False})
     d = m.to_dict()
@@ -288,7 +288,7 @@ def test_start_refuses_missing_mic_before_anything_else(tmp_path, monkeypatch):
 
 
 def test_stopped_meta_offsets_only_for_present_tracks():
-    t0 = datetime(2026, 11, 30, 14, 15, tzinfo=timezone.utc)
+    t0 = datetime(2026, 11, 30, 14, 15, tzinfo=UTC)
     meta = recording.stopped_meta(
         t0, t0 + timedelta(seconds=90), ["mic", "video"],
         {"mic": 100.25, "system": 100.0, "video": 100.5},
@@ -352,7 +352,7 @@ def test_classify_with_video():
 
 
 def test_audio_files_excludes_video():
-    t = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
     m = session.Meta(t, t, {"mic": "mic.ogg", "video": "video.mkv"}, {}, {})
     assert session.audio_files(m) == {"mic": "mic.ogg"}
 

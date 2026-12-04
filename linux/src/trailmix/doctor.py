@@ -25,7 +25,7 @@ def render(checks: list[Check]) -> str:
 def _safe(name: str, fn: Callable[[], Check]) -> Check:
     try:
         return fn()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - any failure is reported as a failed check
         return Check(name, False, str(e))
 
 
@@ -35,7 +35,7 @@ def run(cfg: Config) -> list[Check]:
         return Check("tools", not missing, "missing: " + ", ".join(missing) if missing else "ffmpeg, ffprobe, pactl")
 
     def opus() -> Check:
-        encs = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+        encs = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, check=False).stdout
         ok = "libopus" in encs
         return Check("ffmpeg libopus", ok, "available" if ok else "ffmpeg built without libopus")
 

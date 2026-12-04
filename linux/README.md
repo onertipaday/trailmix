@@ -182,7 +182,8 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ## Development
 
 ```sh
-make test          # 99 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern; ~6 s
+make test          # 100 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~6 s
+make lint          # ruff, pinned in the dev group
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```

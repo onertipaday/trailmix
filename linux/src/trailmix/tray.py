@@ -17,12 +17,12 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 gi.require_version("AyatanaAppIndicator3", "0.1")
-from gi.repository import AyatanaAppIndicator3 as AppIndicator  # noqa: E402
-from gi.repository import GLib, Gtk  # noqa: E402
+from gi.repository import AyatanaAppIndicator3 as AppIndicator
+from gi.repository import GLib, Gtk
 
-from trailmix import config, duration, echo, engine, jobs, portal, recording  # noqa: E402
-from trailmix.log import log  # noqa: E402
-from trailmix.notify import notify  # noqa: E402
+from trailmix import config, duration, echo, engine, jobs, portal, recording
+from trailmix.log import log
+from trailmix.notify import notify
 
 ICON_IDLE = "audio-input-microphone-symbolic"
 ICON_RECORDING = "media-record"
@@ -135,7 +135,7 @@ class Tray:
             r = portal.choose()
         except portal.PortalCancelled:
             return
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - GTK handler: report, keep the tray alive
             log.exception("screen picker failed")
             notify("trailmix: can't capture the screen", str(e))
             return
@@ -243,7 +243,7 @@ class Tray:
             self.rec = recording.start(self.cfg)
         except portal.PortalCancelled:
             self.rec = None  # user closed the picker: not an error
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - GTK handler: report, keep the tray alive
             log.exception("could not start recording")
             notify("trailmix: can't record", str(e))
             self.rec = None
@@ -312,7 +312,7 @@ class Tray:
             self._status_from_thread("Downloading model…")
             try:
                 self.worker.engine()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - thread: report instead of dying silently
                 log.exception("model download failed")
                 notify("trailmix: model download failed", str(e))
             self._status_from_thread("")
@@ -322,7 +322,7 @@ class Tray:
     def save_config(self, updates: dict) -> None:
         try:
             self.cfg = config.save(config.patched(self.cfg.raw, updates))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - GTK handler: report, keep the tray alive
             log.exception("could not save config")
             notify("trailmix: config not saved", str(e))
         self._rebuild_later()
@@ -337,7 +337,8 @@ class Tray:
     def _check_model(self) -> bool:
         try:
             return engine.is_cached(self.cfg.model, self.cfg.quantization)
-        except Exception:
+        except Exception as e:  # noqa: BLE001 - menu state only; logged, shown as "not downloaded"
+            log.warning("could not check the model cache: %s", e)
             return False
 
 
@@ -346,7 +347,7 @@ def main(cfg: config.Config) -> int:
     try:
         if ids := echo.remove_stale():
             log.warning("removed echo canceller left by a crashed run: module %s", ", ".join(ids))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - best-effort cleanup, must not block startup
         log.warning("could not check for a stale echo canceller: %s", e)
     Tray(cfg)
     log.info("trailmix tray started; recordings in %s", cfg.recordings_dir)
