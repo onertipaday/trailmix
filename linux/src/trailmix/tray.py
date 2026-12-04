@@ -10,6 +10,7 @@ import dataclasses
 import signal
 import subprocess
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -20,7 +21,7 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator
 from gi.repository import GLib, Gtk
 
-from trailmix import config, duration, echo, engine, jobs, portal, recording
+from trailmix import config, duration, echo, engine, jobs, portal, recording, silence
 from trailmix.log import log
 from trailmix.notify import notify
 
@@ -36,6 +37,7 @@ class Tray:
         self.cfg = cfg
         self.rec: recording.Recording | None = None
         self.limit = recording.limit_for(cfg, None)  # of the running recording
+        self.silence = silence.SilenceState()  # of the running recording
         self.next_limit_s: float | None = None  # "Stop after" chosen while idle
         self.worker_status = ""
         self.model_cached = self._check_model()
@@ -220,8 +222,28 @@ class Tray:
             return True
         if check.action is recording.LimitAction.WARN:
             notify("trailmix", "recording stops in 5 minutes (Stop after › Add… to extend)")
+        if self._check_silence():
+            return True
         self.ind.set_label(check.label, "0:00:00")
         return True
+
+    def _check_silence(self) -> bool:
+        """Apply the stop on silence; True if it stopped the recording."""
+        assert self.rec is not None
+        window = self.cfg.stop_after_silence_minutes * 60
+        if (sound := self.rec.sound_seconds(window)) is None:
+            return False
+        c = silence.check(self.silence, time.monotonic(), *sound, window)
+        self.silence = c.state
+        if c.action is silence.SilenceAction.NONE:
+            return False
+        text = silence.message(c.action, window)
+        log.info("%s", text)
+        notify("trailmix", text)
+        if c.action is silence.SilenceAction.STOP:
+            self.stop()
+            return True
+        return False
 
     def _status_from_thread(self, text: str) -> None:
         def apply() -> bool:
@@ -240,6 +262,7 @@ class Tray:
     def start(self, *_: object) -> None:
         try:
             self.limit = recording.limit_for(self.cfg, self.next_limit_s)
+            self.silence = silence.SilenceState()
             self.rec = recording.start(self.cfg)
         except portal.PortalCancelled:
             self.rec = None  # user closed the picker: not an error

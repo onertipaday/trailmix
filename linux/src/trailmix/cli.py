@@ -6,11 +6,12 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
 
-from trailmix import capture, config, doctor, duration, echo, engine, jobs, portal, recording
+from trailmix import capture, config, doctor, duration, echo, engine, jobs, portal, recording, silence
 from trailmix import log as logmod
 from trailmix.log import log
 
@@ -57,12 +58,21 @@ def cmd_record(args: argparse.Namespace) -> int:
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     print(f"recording to {rec.dir} (Ctrl-C to stop)", file=sys.stderr)
+    quiet = silence.SilenceState()
+    window = cfg.stop_after_silence_minutes * 60
     while not stop.wait(0.5):
         check = recording.check_limit(limit, rec.elapsed())
         limit = check.limit
         if check.action is recording.LimitAction.STOP:
             log.info("time limit reached")
             break
+        if (sound := rec.sound_seconds(window)) is not None:
+            q = silence.check(quiet, time.monotonic(), *sound, window)
+            quiet = q.state
+            if q.action is not silence.SilenceAction.NONE:
+                log.info("%s", silence.message(q.action, window))
+            if q.action is silence.SilenceAction.STOP:
+                break
         if problem := rec.problem():
             log.error("%s", problem)
             break

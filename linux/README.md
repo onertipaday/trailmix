@@ -31,9 +31,11 @@ Tested on Fedora 44, GNOME on Wayland, PipeWire 1.6, Python 3.14, Intel graphics
 - recovery after `kill -9` (tracks kept, offsets rebuilt from the logs);
 - screen and window video, first pick and restored pick, encoded with `vah265enc` (VA-API HEVC);
 - echo cancellation with laptop speakers: the far side removed from the mic track, but your voice garbled while the far side talks (see [Echo](#echo));
-- echo "auto" mode's choice on this laptop: off for the USB headset; with the built-in speaker or HDMI, on for the built-in mic and off for a USB webcam mic.
+- echo "auto" mode's choice on this laptop: off for the USB headset and a Bluetooth headset; with the built-in speaker or HDMI, on for the built-in mic and off for a USB webcam mic;
+- a real 50-minute call in Italian (USB headset, screen video): tracks aligned in the mix, no drift, transcript readable;
+- stop on silence: replayed on that call's tracks, and live on virtual devices.
 
-Not tested yet: a full real meeting; KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
+Not tested yet: KDE Plasma or other portal backends; X11 sessions; the NVIDIA and software (`x264enc`) encoders in a live recording.
 
 ## Requirements
 
@@ -60,6 +62,7 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 - **Echo cancellation**: *Auto* (default), *On* or *Off*; see [Echo](#echo). While recording, the status line shows what was chosen.
 - **Video capture**: *None* or a screen/window. GNOME's own picker chooses which; trailmix never sees the window list. The choice is remembered (portal restore token), so later recordings start without the picker; *Choose screen or window…* picks again. A remembered window can't be restored once its app has restarted, and then the picker comes back.
 - **Stop after**: presets, *Custom…* (`70`, `70m`, `1:10`, `1h10m`; a bare number is minutes). The value is the recording's *total* length. While recording, *Add 15 minutes* / *Add 1 hour* push the end back. The remaining time shows next to the icon, with a notification 5 minutes before the end. Even with no limit, recordings stop after `max_recording_hours` (8 by default; an explicit *Add…* lifts it).
+- **Stop on silence**: when the call has ended but the recording hasn't, trailmix notices. With less than 10 s of sound in 10 minutes (both tracks together), a notification says the recording stops in 2 minutes; any sound in the meantime cancels it. It applies only after the recording has had a minute of sound, so a recording started in a call's lobby waits. `stop_after_silence_minutes` sets the 10 (0 turns it off).
 - **Open / Change recordings folder…**
 - **Download transcription model** appears only while the model is not cached.
 
@@ -152,6 +155,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
   "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
   "echo_cancellation": "auto",
   "max_recording_hours": 8,
+  "stop_after_silence_minutes": 10,
   "on_stop": "my-hook"
 }
 ```
@@ -164,6 +168,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 - `capture.mode`: `none` or `screen`. Which screen or window is not config: it is the portal's remembered choice (`~/.local/state/trailmix/screencast.json`).
 - `capture.fps`: 1-60, default 30. `capture.codec`: `hevc` (default; about half the size of H.264, but some players, e.g. Windows without the HEVC extension, can't open it) or `h264`.
 - `max_recording_hours`: `0` removes the backstop.
+- `stop_after_silence_minutes`: the quiet window before the 2-minute warning; `0` turns the stop on silence off. "Sound" is a 100 ms frame above -45 dBFS RMS, measured by a second, light ffmpeg reading the same sources at 8 kHz; the recording itself is untouched. On a 50-minute call every 10-minute window held at least 451 s of sound; after the call ended, a median of 0.6 s (at most 22 s: typing, a notification chime). Replayed on that recording it would have stopped at 32.8 minutes instead of 49.7.
 
 ## How it maps to the macOS original
 
@@ -182,7 +187,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ## Development
 
 ```sh
-make test          # 100 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~6 s
+make test          # 109 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~9 s
 make lint          # ruff, pinned in the dev group
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s

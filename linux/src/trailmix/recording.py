@@ -17,7 +17,7 @@ from enum import Enum
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
 
-from trailmix import capture, duration, echo, paths, portal, session
+from trailmix import capture, duration, echo, paths, portal, session, silence
 from trailmix.config import Config
 from trailmix.log import log, session_log
 
@@ -158,10 +158,17 @@ class Recording:
     echo_decision: echo.Decision | None  # None: no microphone
     recorder: capture.Recorder | None
     video: "VideoRecorder | None"
+    sound: silence.SoundMonitor | None  # for the stop on silence; None: no audio
     resources: ExitStack
 
     def elapsed(self) -> float:
         return time.monotonic() - self.t0
+
+    def sound_seconds(self, window_s: float) -> tuple[float, float] | None:
+        """(sound in the last window_s, sound since start), or None when not measured."""
+        if self.sound is None or not self.sound.alive():
+            return None
+        return self.sound.sound_seconds(window_s, time.monotonic())
 
     def problem(self) -> str | None:
         """Why the recording can't go on, if it can't (checked once a second)."""
@@ -221,12 +228,25 @@ def start(cfg: Config) -> Recording:
             log.info("recording %s: %s", session_dir,
                      ", ".join(f"{s.track}={s.device}" for s in plan.sources) or "video only")
             recorder = capture.Recorder(plan.sources, session_dir) if plan.sources else None
+            sound = _start_sound_monitor(stack, plan.sources) if plan.sources and cfg.stop_after_silence_minutes > 0 \
+                else None
         except BaseException:
             stack.close()
             _remove_if_no_media(session_dir)
             raise
         sources = {"computer_audio": cfg.computer_audio, "microphone": cfg.microphone, "video": cfg.video}
-        return Recording(session_dir, started, t0, sources, decision, recorder, video, stack.pop_all())
+        return Recording(session_dir, started, t0, sources, decision, recorder, video, sound, stack.pop_all())
+
+
+def _start_sound_monitor(stack: ExitStack, sources: Sequence[capture.Source]) -> silence.SoundMonitor | None:
+    """Optional: if it can't start, the recording goes on without the stop on silence."""
+    try:
+        monitor = silence.SoundMonitor(silence.monitor_command([s.device for s in sources]))
+    except OSError as e:
+        log.warning("no stop on silence for this recording: %s", e)
+        return None
+    stack.callback(monitor.stop)
+    return monitor
 
 
 def _echo_decision(cfg: Config, sink: str, mic: str) -> echo.Decision:

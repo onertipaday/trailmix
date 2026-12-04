@@ -39,6 +39,7 @@ class Config:
     fps: int = 30
     codec: str = "hevc"
     max_recording_hours: float = 8.0
+    stop_after_silence_minutes: float = 10.0  # 0 = off; see silence.py
     on_stop: str | None = None
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
@@ -77,6 +78,9 @@ def from_dict(d: Mapping[str, Any]) -> Config:
     hours = _get(d, "max_recording_hours", (int, float), 8)
     if hours < 0:
         raise ConfigError("config key 'max_recording_hours': must be >= 0 (0 removes the cap)")
+    quiet_min = _get(d, "stop_after_silence_minutes", (int, float), 10)
+    if quiet_min < 0:
+        raise ConfigError("config key 'stop_after_silence_minutes': must be >= 0 (0 turns it off)")
     engine = _get(d, "transcription.engine", str, "parakeet")
     if engine != "parakeet":
         raise ConfigError(f"config key 'transcription.engine': only 'parakeet' is supported, got {engine!r}")
@@ -107,6 +111,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         fps=fps,
         codec=codec,
         max_recording_hours=float(hours),
+        stop_after_silence_minutes=float(quiet_min),
         on_stop=_get(d, "on_stop", str, None),
         raw=copy.deepcopy(dict(d)),
     )
