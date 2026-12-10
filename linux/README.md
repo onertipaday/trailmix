@@ -64,9 +64,10 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 - **Stop after**: presets, *Custom…* (`70`, `70m`, `1:10`, `1h10m`; a bare number is minutes). The value is the recording's *total* length. While recording, *Add 15 minutes* / *Add 1 hour* push the end back. The remaining time shows next to the icon, with a notification 5 minutes before the end. Even with no limit, recordings stop after `max_recording_hours` (8 by default; an explicit *Add…* lifts it).
 - **Stop on silence**: when the call has ended but the recording hasn't, trailmix notices. With less than 10 s of sound in 10 minutes (both tracks together), a notification says the recording stops in 2 minutes; any sound in the meantime cancels it. It applies only after the recording has had a minute of sound, so a recording started in a call's lobby waits. `stop_after_silence_minutes` sets the 10 (0 turns it off).
 - **Open / Change recordings folder…**
+- **Recent recordings**: the last five sessions, newest first, with their length (*pending* until processed); each opens its transcript or its folder.
 - **Download transcription model** appears only while the model is not cached.
 
-After stopping, the tracks are mixed, then transcribed in a serial background queue; a notification with *Open folder* fires when the transcript is ready. It is a banner only (transient), not kept in GNOME's notification list; the tray's *Open recordings folder* gets you there later. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
+After stopping, the tracks are mixed, then transcribed in a serial background queue; a notification with *Open folder* fires when the transcript is ready. It is a banner only (transient), not kept in GNOME's notification list; the tray's *Recent recordings* gets you there later. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
 
 ### From the terminal
 
