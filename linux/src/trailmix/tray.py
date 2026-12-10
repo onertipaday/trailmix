@@ -365,7 +365,8 @@ class Tray:
         def run() -> None:
             self._status_from_thread("Downloading model…")
             try:
-                self.worker.engine()
+                self.worker.engine()  # downloads, then checks that it loads
+                self.worker.release()
             except Exception as e:  # noqa: BLE001 - thread: report instead of dying silently
                 log.exception("model download failed")
                 notify("trailmix: model download failed", str(e))

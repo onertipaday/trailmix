@@ -72,3 +72,20 @@ def test_finish_recovers_crashed_session_without_transcription(tmp_path):
     assert meta.recovered and meta.files == {"mic": "mic.ogg"} and meta.start_offset_ms == {"mic": 0}
     assert (d / session.MIXED_AUDIO).exists()
     assert jobs.pending(cfg) == []
+
+
+def test_worker_releases_the_model_when_the_queue_is_empty(tmp_path, monkeypatch):
+    import threading
+
+    from trailmix import config
+
+    loads, done = [], threading.Event()
+    monkeypatch.setattr(jobs.engine, "load", lambda spec: loads.append(spec) or (lambda wave: []))
+    monkeypatch.setattr(jobs, "finish", lambda d, cfg, get_engine, status: get_engine())
+    cfg = config.from_dict({"recordings_dir": str(tmp_path)})
+    worker = jobs.Worker(lambda: cfg, lambda text: done.set() if text == "" else None)
+    for expected in (1, 2):  # released after the first, so loaded again for the second
+        done.clear()
+        worker.submit(tmp_path)
+        assert done.wait(5)
+        assert len(loads) == expected
