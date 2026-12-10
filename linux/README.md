@@ -67,7 +67,7 @@ Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon i
 - **Recent recordings**: the last five sessions, newest first, with their length (*pending* until processed); each opens its transcript or its folder.
 - **Download transcription model** appears only while the model is not cached.
 
-After stopping, the tracks are mixed, then transcribed in a serial background queue; a notification with *Open folder* fires when the transcript is ready. It is a banner only (transient), not kept in GNOME's notification list; the tray's *Recent recordings* gets you there later. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
+After stopping, the tracks are mixed, then transcribed in a serial background queue (the model is loaded for it and unloaded when the queue is empty: the tray goes back from ~2.3 GB to ~0.1 GB, and the next load takes ~2-3 s); a notification with *Open folder* fires when the transcript is ready. It is a banner only (transient), not kept in GNOME's notification list; the tray's *Recent recordings* gets you there later. Unfinished sessions (including ones from a crash) are resumed on next launch or with `trailmix process`.
 
 ### From the terminal
 

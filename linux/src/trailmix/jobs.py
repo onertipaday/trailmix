@@ -4,6 +4,8 @@ Each step checks the folder first, so the same pipeline finishes a fresh
 session, resumes one interrupted at any step, and is a no-op on a done one.
 """
 
+import ctypes
+import gc
 import os
 import queue
 import shlex
@@ -138,11 +140,21 @@ def pending(cfg: Config, exclude: Path | None = None) -> list[Path]:
     ]
 
 
+def _trim_heap() -> None:
+    """Hand freed memory back to the OS. After dropping the model, glibc kept
+    ~550 MB of the 2.7 GB until malloc_trim (measured, fp32 v3)."""
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError) as e:  # not glibc: the memory is freed, just not returned yet
+        log.debug("malloc_trim unavailable: %s", e)
+
+
 class Worker:
     """Serial queue of sessions to finish, on one background thread.
 
-    Stateful by necessity (a thread, a queue, and the loaded model, which is
-    ~2 GB in memory and slow to load, so it is kept once loaded).
+    Stateful by necessity (a thread, a queue, and the loaded model). The
+    model (~2.7 GB once used) is kept while sessions are queued and released
+    when the queue is empty: reloading takes seconds, the tray runs all day.
     """
 
     def __init__(self, get_config: Callable[[], Config], status: StatusFn):
@@ -168,6 +180,17 @@ class Worker:
                 log.info("transcription model ready")
             return self._recognizer
 
+    def release(self) -> None:
+        """Drop the model until a session needs it again. A caller still holding
+        the recognizer (a running transcription) keeps it alive until done."""
+        with self._lock:
+            if self._recognizer is None:
+                return
+            self._recognizer = None
+        gc.collect()
+        _trim_heap()
+        log.info("transcription model unloaded")
+
     def _loop(self) -> None:
         while True:
             d = self._queue.get()
@@ -177,4 +200,6 @@ class Worker:
                 session_log(d, f"failed: {e}")
                 notify("trailmix: processing failed", f"{d.name}, see {session.TRANSCRIPT_LOG}", open_dir=d)
             finally:
+                if self._queue.empty():
+                    self.release()
                 self._status("")
