@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 video = pytest.importorskip("trailmix.video")
-from trailmix import capture, mixdown, session
+from trailmix import capture, config, jobs, mixdown, session
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
 
@@ -66,3 +66,21 @@ def test_crash_truncated_mkv_is_readable(tmp_path):
     assert 1.0 < d < 3.0
     starts = {"video": session.first_frame_wallclock((tmp_path / session.VIDEO_LOG).read_text())}
     assert capture.start_offsets_ms(["video"], starts) == {"video": 0}
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_finish_drops_raw_video_once_remuxed(tmp_path, keep):
+    d = tmp_path / "2026.11.30-1415"
+    d.mkdir()
+    rec = video.VideoRecorder(TEST_SOURCE, "h264", 30, d)
+    time.sleep(1)
+    assert rec.stop()
+    packets = mixdown.video_packets(d / session.VIDEO)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    meta = session.Meta(t, t + timedelta(seconds=1), {"video": session.VIDEO}, {"video": 0}, {"video": True})
+    session.write_json_atomic(d / session.META, meta.to_dict())
+    cfg = config.from_dict({"recordings_dir": str(tmp_path), "capture": {"keep_raw_video": keep}})
+    jobs.finish(d, cfg, get_engine=lambda: pytest.fail("no audio: no model"), status=lambda s: None)
+    assert mixdown.video_packets(d / session.MIXED_VIDEO) == packets > 0
+    assert (d / session.VIDEO).exists() is keep
+    assert jobs.pending(cfg) == []
