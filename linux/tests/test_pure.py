@@ -66,11 +66,14 @@ def test_config_capture():
     assert config.from_dict({}).video is False
     cfg = config.from_dict({"capture": {"mode": "screen", "fps": 15, "codec": "h264"}})
     assert (cfg.video, cfg.fps, cfg.codec) == (True, 15, "h264")
+    assert cfg.keep_raw_video is False
+    assert config.from_dict({"capture": {"keep_raw_video": True}}).keep_raw_video is True
 
 
 @pytest.mark.parametrize("bad", [{"capture": {"mode": "window"}}, {"capture": {"fps": 0}},
                                  {"capture": {"codec": "av1"}}, {"capture": {"fps": 30.5}},
                                  {"sources": {"microphone": "yes"}}, {"max_recording_hours": True},
+                                 {"capture": {"keep_raw_video": "no"}},
                                  {"max_recording_hours": -1}, {"transcription": {"engine": "whisper"}}])
 def test_config_rejects(bad):
     with pytest.raises(config.ConfigError):
@@ -181,6 +184,12 @@ def test_mix_command_delays_and_mixes(tmp_path):
     assert "amix=inputs=2" in graph
     single = mixdown.mix_command([(tmp_path / "mic.ogg", 0)], tmp_path / "o.m4a")
     assert "amix" not in single[single.index("-filter_complex") + 1]
+    assert cmd[cmd.index("-b:a") + 1] == "96k"
+
+
+@pytest.mark.parametrize("src,out,same", [(900, 900, True), (900, 899, False), (0, 0, False)])
+def test_same_video(src, out, same):
+    assert mixdown.same_video(src, out) is same
 
 
 # --- transcript ----------------------------------------------------------------
@@ -349,6 +358,11 @@ def test_classify_with_video():
     assert session.classify(audio, True) is session.State.NEEDS_MIX
     assert session.classify(audio | {"mixed.m4a"}, True) is session.State.NEEDS_REMUX
     assert session.classify(audio | {"mixed.m4a", "mixed.mp4"}, True) is session.State.NEEDS_TRANSCRIPT
+    # video.mkv removed after a verified remux: mixed.mp4 alone is the video
+    assert session.classify({"meta.json", "mixed.mp4"}, True) is session.State.DONE
+    done_audio = {"meta.json", "mic.ogg", "mixed.m4a", "mixed.mp4"}
+    assert session.classify(done_audio, True) is session.State.NEEDS_TRANSCRIPT
+    assert session.classify(done_audio | {"transcript.json"}, True) is session.State.DONE
 
 
 def test_audio_files_excludes_video():

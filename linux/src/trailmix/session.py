@@ -132,14 +132,14 @@ class State(Enum):
 def classify(names: set[str], transcription_enabled: bool) -> State:
     """State of a session folder from its file listing alone."""
     has_audio = bool(names & set(TRACK_FILES.values()))
-    has_video = VIDEO in names
+    has_video = bool(names & {VIDEO, MIXED_VIDEO})  # video.mkv is removed once mixed.mp4 holds it
     if not (has_audio or has_video):
         return State.EMPTY
     if META not in names:
         return State.NEEDS_RECOVERY
     if has_audio and MIXED_AUDIO not in names:
         return State.NEEDS_MIX
-    if has_video and MIXED_VIDEO not in names:
+    if VIDEO in names and MIXED_VIDEO not in names:
         return State.NEEDS_REMUX
     if has_audio and transcription_enabled and TRANSCRIPT not in names:
         return State.NEEDS_TRANSCRIPT

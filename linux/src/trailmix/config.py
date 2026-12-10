@@ -39,6 +39,7 @@ class Config:
     video: bool = False  # capture.mode == "screen": record a monitor or window too
     fps: int = 30
     codec: str = "hevc"
+    keep_raw_video: bool = False  # capture.keep_raw_video: keep video.mkv after mixed.mp4 is verified
     max_recording_hours: float = 8.0
     stop_after_silence_minutes: float = 10.0  # 0 = off; see silence.py
     on_stop: str | None = None
@@ -112,6 +113,7 @@ def from_dict(d: Mapping[str, Any]) -> Config:
         video=mode == "screen",
         fps=fps,
         codec=codec,
+        keep_raw_video=_get(d, "capture.keep_raw_video", bool, False),
         max_recording_hours=float(hours),
         stop_after_silence_minutes=float(quiet_min),
         on_stop=_get(d, "on_stop", str, None),

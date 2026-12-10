@@ -92,12 +92,12 @@ Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.l
 |---|---|
 | `mic.ogg` | the microphone (Opus mono 64 kb/s) |
 | `system.ogg` | everything played to the output device (Opus stereo 96 kb/s) |
-| `mixed.m4a` | both tracks aligned by start offset, AAC |
+| `mixed.m4a` | both tracks aligned by start offset, AAC 96 kb/s |
 | `transcript.md.txt` | readable transcript |
 | `transcript.json` | segments with `speaker` (`mic`/`system`), `start_ms`, `end_ms`, `text`; written last, so its presence means "done" |
 | `transcript.log` | what happened during processing |
 | `meta.json` | `started`, `ended`, `duration_seconds`, `files`, `start_offset_ms`, `sources` (`recovered: true` if rebuilt after a crash) |
-| `video.mkv` | the screen or window as recorded (HEVC, or H.264 when no HEVC encoder works); readable after a crash |
+| `video.mkv` | the screen or window as recorded (HEVC, or H.264 when no HEVC encoder works); readable after a crash. Removed once `mixed.mp4` is written and holds as many video packets (`capture.keep_raw_video` keeps it) |
 | `mixed.mp4` | `video.mkv` + `mixed.m4a`, streams copied (no re-encode), video placed at its offset; HEVC tagged `hvc1` |
 | `capture.log` | ffmpeg's log; the per-track start times are read from it |
 | `video.log` | encoder used and the wallclock time of the first video frame |
@@ -153,7 +153,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
     "drop_fillers": true,
     "providers": ["CPUExecutionProvider"]
   },
-  "capture": { "mode": "none", "fps": 30, "codec": "hevc" },
+  "capture": { "mode": "none", "fps": 30, "codec": "hevc", "keep_raw_video": false },
   "echo_cancellation": "auto",
   "max_recording_hours": 8,
   "stop_after_silence_minutes": 10,
@@ -169,6 +169,7 @@ Optional, `~/.config/trailmix/config.json`. Menu changes are written back, prese
 - `on_stop`: command run with the session folder as its last argument, after the transcript is written (or after the mix if transcription is off).
 - `capture.mode`: `none` or `screen`. Which screen or window is not config: it is the portal's remembered choice (`~/.local/state/trailmix/screencast.json`).
 - `capture.fps`: 1-60, default 30. `capture.codec`: `hevc` (default; about half the size of H.264, but some players, e.g. Windows without the HEVC extension, can't open it) or `h264`.
+- `capture.keep_raw_video`: `false` (default) removes `video.mkv` after `mixed.mp4` is built and found to hold the same number of video packets; it is the same video, so keeping both doubles the folder (444 MB each on a 50-minute call). `true` keeps it. Only the session just processed is affected, never older ones.
 - `max_recording_hours`: `0` removes the backstop.
 - `stop_after_silence_minutes`: the quiet window before the 2-minute warning; `0` turns the stop on silence off. "Sound" is a 100 ms frame above -45 dBFS RMS, measured by a second, light ffmpeg reading the same sources at 8 kHz; the recording itself is untouched. On a 50-minute call every 10-minute window held at least 451 s of sound; after the call ended, a median of 0.6 s (at most 22 s: typing, a notification chime). Replayed on that recording it would have stopped at 32.8 minutes instead of 49.7.
 

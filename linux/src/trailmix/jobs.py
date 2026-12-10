@@ -78,6 +78,18 @@ def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recogniz
     return len(segments)
 
 
+def drop_raw_video(session_dir: Path) -> None:
+    """Remove video.mkv once mixed.mp4 holds every one of its video packets:
+    the same video twice doubles the folder (444 MB each on a 50-minute call)."""
+    raw, out = session_dir / session.VIDEO, session_dir / session.MIXED_VIDEO
+    src, dst = mixdown.video_packets(raw), mixdown.video_packets(out)
+    if not mixdown.same_video(src, dst):
+        session_log(session_dir, f"kept {session.VIDEO}: {src} video packets, {session.MIXED_VIDEO} has {dst}")
+        return
+    raw.unlink()
+    session_log(session_dir, f"removed {session.VIDEO}: its {src} video packets are in {session.MIXED_VIDEO}")
+
+
 def run_hook(cmd: str, session_dir: Path) -> None:
     log.info("on_stop: %s %s", cmd, session_dir)
     subprocess.Popen(shlex.split(cmd) + [str(session_dir)], start_new_session=True)
@@ -102,6 +114,8 @@ def finish(session_dir: Path, cfg: Config, get_engine: Callable[[], engine.Recog
         status("Building video…")
         mixdown.remux_video(session_dir, meta)
         session_log(session_dir, f"wrote {session.MIXED_VIDEO}")
+        if not cfg.keep_raw_video:
+            drop_raw_video(session_dir)
     transcribed = False
     if has_audio and cfg.transcription_enabled and not (session_dir / session.TRANSCRIPT).exists():
         status("Loading model…")

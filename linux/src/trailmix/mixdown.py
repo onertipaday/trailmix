@@ -14,6 +14,8 @@ from pathlib import Path
 
 from trailmix import session
 
+MIX_BITRATE = "96k"  # AAC stereo, speech
+
 
 def mix_command(inputs: Sequence[tuple[Path, int]], out: Path) -> list[str]:
     """inputs: (path, offset_ms). Mono tracks are upmixed to stereo before mixing."""
@@ -36,7 +38,7 @@ def mix_command(inputs: Sequence[tuple[Path, int]], out: Path) -> list[str]:
         )
     return cmd + [
         "-filter_complex", graph, "-map", "[out]",
-        "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(out),
+        "-c:a", "aac", "-b:a", MIX_BITRATE, "-movflags", "+faststart", str(out),
     ]
 
 
@@ -55,6 +57,12 @@ def remux_command(video: Path, video_offset_ms: int, codec: str, audio: Path | N
     cmd += ["-map", "0:v:0"] + (["-map", "1:a:0"] if audio is not None else [])
     cmd += ["-c", "copy"] + (["-tag:v", "hvc1"] if codec == "hevc" else [])
     return cmd + ["-movflags", "+faststart", str(out)]
+
+
+def same_video(src_packets: int, out_packets: int) -> bool:
+    """True when mixed.mp4 holds every video packet of video.mkv (a stream
+    copy), so video.mkv is redundant."""
+    return src_packets > 0 and src_packets == out_packets
 
 
 # --- I/O ---------------------------------------------------------------------
@@ -110,6 +118,16 @@ def video_codec(path: Path) -> str:
     if not streams:
         raise RuntimeError(f"{path.name}: no video stream")
     return str(streams[0]["codec_name"])
+
+
+def video_packets(path: Path) -> int:
+    """Number of packets in the first video stream (demuxed, not decoded)."""
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets",
+         "-show_entries", "stream=nb_read_packets", "-of", "csv=p=0", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+    return int(out) if out.isdigit() else 0
 
 
 def remux_video(session_dir: Path, meta: session.Meta) -> Path:
