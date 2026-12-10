@@ -52,6 +52,7 @@ class Tray:
         GLib.timeout_add_seconds(1, self.tick)
         for sig in (signal.SIGINT, signal.SIGTERM):
             GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, self.quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, self.toggle)
 
         for d in jobs.pending(cfg):
             log.info("resuming %s", d.name)
@@ -293,6 +294,14 @@ class Tray:
             notify("trailmix: can't record", str(e))
             self.rec = None
         self.rebuild()
+
+    def toggle(self, *_: object) -> bool:
+        """SIGUSR1, from `trailmix toggle` (a keyboard shortcut): start or stop."""
+        if self.rec:
+            self.stop()
+        else:
+            self.start()
+        return True  # keep the signal handler
 
     def stop(self, *_: object) -> None:
         rec, self.rec = self.rec, None

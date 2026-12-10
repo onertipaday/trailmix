@@ -2,6 +2,7 @@
 
 import argparse
 import dataclasses
+import os
 import signal
 import subprocess
 import sys
@@ -14,6 +15,7 @@ import numpy as np
 from trailmix import capture, config, doctor, duration, echo, engine, jobs, portal, recording, silence
 from trailmix import log as logmod
 from trailmix.log import log
+from trailmix.notify import notify
 
 
 def _print_status(text: str) -> None:
@@ -57,6 +59,7 @@ def cmd_record(args: argparse.Namespace) -> int:
     stop = threading.Event()
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    signal.signal(signal.SIGUSR1, lambda *_: stop.set())  # `trailmix toggle`
     print(f"recording to {rec.dir} (Ctrl-C to stop)", file=sys.stderr)
     quiet = silence.SilenceState()
     window = cfg.stop_after_silence_minutes * 60
@@ -84,6 +87,23 @@ def cmd_record(args: argparse.Namespace) -> int:
     jobs.finish(rec.dir, cfg, worker_engine, _print_status)
     print(rec.dir)
     return 0
+
+
+def cmd_toggle(args: argparse.Namespace) -> int:
+    """Start or stop recording in the running tray (stop a `trailmix record`).
+    Meant for a keyboard shortcut, so problems also go to a notification."""
+    try:
+        pid = recording.lock_holder()
+    except ValueError as e:
+        problem = str(e)
+    else:
+        if pid is not None:
+            os.kill(pid, signal.SIGUSR1)
+            return 0
+        problem = "trailmix is not running: start it from the app grid"
+    print(problem, file=sys.stderr)
+    notify("trailmix", problem)
+    return 1
 
 
 def _lazy_engine(cfg: config.Config):
@@ -219,6 +239,9 @@ def parser() -> argparse.ArgumentParser:
     tm = sub.add_parser("timer", help="show how a Stop after duration is read")
     tm.add_argument("duration")
     tm.set_defaults(fn=cmd_timer)
+
+    tg = sub.add_parser("toggle", help="start/stop recording in the running tray (for a keyboard shortcut)")
+    tg.set_defaults(fn=cmd_toggle)
 
     cv = sub.add_parser("choose-video", help="pick the screen or window to record (remembered)")
     cv.set_defaults(fn=cmd_choose_video)

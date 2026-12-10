@@ -57,7 +57,7 @@ The venv is created on `/usr/bin/python3` with `--system-site-packages` because 
 
 Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon in the top bar is the app.
 
-- **Start / Stop recording.** Sources are locked while recording.
+- **Start / Stop recording.** Sources are locked while recording. From a keyboard shortcut: bind `trailmix toggle` (GNOME: Settings › Keyboard › View and Customize Shortcuts › Custom Shortcuts); it starts or stops the tray's recording, or stops a `trailmix record`.
 - **Computer audio / Microphone** toggle independently and are saved to the config.
 - **Echo cancellation**: *Auto* (default), *On* or *Off*; see [Echo](#echo). While recording, the status line shows what was chosen.
 - **Video capture**: *None* or a screen/window. GNOME's own picker chooses which; trailmix never sees the window list. The choice is remembered (portal restore token), so later recordings start without the picker; *Choose screen or window…* picks again. A remembered window can't be restored once its app has restarted, and then the picker comes back.
@@ -76,6 +76,7 @@ trailmix record --stop-after 90s     # Ctrl-C stops early; then mixes and transc
 trailmix record --no-mic --out /tmp/scratch
 trailmix record --video --stop-after 30m   # with the screen/window (picker on first use)
 trailmix choose-video                # pick the screen or window to record (remembered)
+trailmix toggle                      # start/stop the running tray's recording (for a keyboard shortcut)
 trailmix process                     # finish every pending session
 trailmix process ~/Trailmix/2026.11.30-1415
 trailmix doctor
@@ -83,7 +84,7 @@ trailmix mic --seconds 3             # peak/RMS of the mic: silent capture shows
 trailmix timer 1h10m                 # how a duration is read
 ```
 
-Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.local/state/trailmix/`.
+Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.local/state/trailmix/`; the lock file holds its PID, which `toggle` signals (SIGUSR1).
 
 ## Session folder
 

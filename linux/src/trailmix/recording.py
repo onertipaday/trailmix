@@ -145,6 +145,25 @@ def acquire_lock() -> IO[str]:
     return f
 
 
+def lock_holder() -> int | None:
+    """PID of the running trailmix (tray or `trailmix record`); None if none runs.
+    Raises ValueError if one runs but its PID is unreadable (a version that
+    erased it, see acquire_lock)."""
+    try:
+        f = paths.lock_file().open("r")
+    except FileNotFoundError:
+        return None
+    with f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:  # held: someone is running
+            text = f.read().strip()
+            if not text.isdigit():
+                raise ValueError("trailmix is running but its PID is unknown: quit and restart it") from None
+            return int(text)
+        return None
+
+
 @dataclass(frozen=True)
 class Recording:
     """A running recording.
