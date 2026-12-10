@@ -25,5 +25,9 @@ def lock_file() -> Path:
     return state_dir() / "recording.lock"
 
 
+def model_cache_dir() -> Path:
+    return _xdg("XDG_CACHE_HOME", ".cache") / "trailmix" / "models"
+
+
 def default_recordings_dir() -> Path:
     return Path.home() / "Trailmix"
