@@ -10,7 +10,15 @@ HERE          := $(abspath .)
 # e.g. python3.14: a venv only works with the Python minor version it was built on.
 PY_NAME       := $(notdir $(realpath $(SYSTEM_PYTHON)))
 
-.PHONY: check-python venv test lint install uninstall autostart doctor run record clean
+# RPM: built from the committed HEAD (git archive), versioned from it.
+RPM_TOPDIR    ?= $(HOME)/rpmbuild
+RELEASE       ?= 1
+REPO_ROOT      = $(shell git rev-parse --show-toplevel)
+COMMIT         = $(shell git rev-parse HEAD)
+SHORT          = $(shell git rev-parse --short=7 HEAD)
+COMMITDATE     = $(shell git log -1 --format=%cd --date=format:%Y%m%d HEAD)
+
+.PHONY: check-python venv test lint install uninstall autostart doctor run record clean rpm
 
 $(VENV)/pyvenv.cfg:
 	uv venv --python $(SYSTEM_PYTHON) --system-site-packages $(VENV)
@@ -52,6 +60,14 @@ run: venv
 
 record: venv
 	uv run --frozen trailmix record $(if $(OUT),--out $(OUT)) $(if $(STOP_AFTER),--stop-after $(STOP_AFTER))
+
+rpm:
+	@git diff --quiet HEAD -- . || echo "note: uncommitted changes are not in the RPM (built from HEAD $(SHORT))"
+	mkdir -p $(RPM_TOPDIR)/SOURCES
+	git -C $(REPO_ROOT) archive --prefix=trailmix-$(COMMIT)/ -o $(RPM_TOPDIR)/SOURCES/trailmix-$(SHORT).tar.gz $(COMMIT)
+	rpmbuild -bb --define "_topdir $(RPM_TOPDIR)" --define "commit $(COMMIT)" \
+		--define "commitdate $(COMMITDATE)" --define "rel $(RELEASE)" packaging/trailmix.spec
+	@echo "install with: sudo dnf install $(RPM_TOPDIR)/RPMS/x86_64/trailmix-0.1.0^$(COMMITDATE)git$(SHORT)-$(RELEASE).$$(rpm --eval '%{dist}' | tr -d .).x86_64.rpm"
 
 clean:
 	rm -rf $(VENV) .pytest_cache
