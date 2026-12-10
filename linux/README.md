@@ -49,7 +49,7 @@ Not tested yet: KDE Plasma or other portal backends; X11 sessions; the NVIDIA an
 
 ## Install notes
 
-The [quick start](#quick-start) is the whole install. `make install` puts a `trailmix` symlink in `~/.local/bin` and an entry in the app grid; `make autostart` also starts the tray at login; `make uninstall` removes all of them. The model (Parakeet v3 fp32 + Silero VAD) is cached in `~/.cache/huggingface`.
+The [quick start](#quick-start) is the whole install. `make install` puts a `trailmix` symlink in `~/.local/bin` and an entry in the app grid; `make autostart` also starts the tray at login; `make uninstall` removes all of them. The model (Parakeet v3 fp32 + Silero VAD) is cached in `~/.cache/huggingface` and loaded from `~/.cache/trailmix/models`, a folder of hard links to those files (no second copy): onnxruntime older than 1.32, such as Fedora's `python3-onnxruntime`, refuses the Hugging Face cache's own layout.
 
 The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. That is the usual arrangement for GTK apps, and it ties the venv to the system Python's minor version: after a Fedora upgrade that moves `/usr/bin/python3` to a new minor version (say 3.14 to 3.15), the installed `trailmix` stops starting until you run `make install` (or `make venv`) again in this folder. The Makefile notices the version change and rebuilds the venv by itself.
 
