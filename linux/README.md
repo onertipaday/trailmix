@@ -94,6 +94,7 @@ Only one recorder runs at a time (tray or `record`), enforced by a lock in `~/.l
 | `system.ogg` | everything played to the output device (Opus stereo 96 kb/s) |
 | `mixed.m4a` | both tracks aligned by start offset, AAC 96 kb/s |
 | `transcript.md.txt` | readable transcript, one paragraph per speaker turn: a pause over 3 s, or a turn over a minute, starts a new one (on a 50-minute call: 432 segments, 218 paragraphs) |
+| `mixed.srt` | the transcript as subtitles on the recording's timeline, `Mic:`/`System:` on each cue; named after `mixed.mp4`/`mixed.m4a` so players that look for same-name subtitles (mpv, checked) show them. Long segments are cut into cues of up to 80 characters, timed by length (approximate within a segment) |
 | `transcript.json` | segments with `speaker` (`mic`/`system`), `start_ms`, `end_ms`, `text`; written last, so its presence means "done" |
 | `transcript.log` | what happened during processing |
 | `meta.json` | `started`, `ended`, `duration_seconds`, `files`, `start_offset_ms`, `sources` (`recovered: true` if rebuilt after a crash) |

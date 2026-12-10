@@ -42,6 +42,21 @@ def test_mix_aligns_tracks_by_offset(tmp_path):
     assert np.abs(wave[int(1.7 * sr):int(2.3 * sr)]).max() > 0.05  # lavfi sine peaks at 1/8 full scale
 
 
+def test_transcribe_writes_readable_subtitles_then_json(tmp_path):
+    _tone(tmp_path / "mic.ogg", 440, 1.0, 1)
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    meta = session.Meta(t, t, {"mic": "mic.ogg"}, {"mic": 250}, {"microphone": True})
+    n = jobs.transcribe(tmp_path, meta, lambda wave: [(0.0, 0.5, "Ciao"), (0.6, 0.8, "Okay.")], "m", True)
+    assert n == 1  # the filler-only segment is dropped
+    srt = (tmp_path / session.SUBTITLES).read_text()
+    assert "00:00:00,250 --> 00:00:00,750\nMic: Ciao" in srt
+    cues = subprocess.run(["ffprobe", "-v", "error", "-count_packets", "-show_entries", "stream=nb_read_packets",
+                           "-of", "csv=p=0", str(tmp_path / session.SUBTITLES)],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    assert cues == "1"  # ffmpeg reads it as SubRip
+    assert (tmp_path / session.READABLE_TRANSCRIPT).exists() and (tmp_path / session.TRANSCRIPT).exists()
+
+
 def test_finish_recovers_crashed_session_without_transcription(tmp_path):
     from trailmix import config
 

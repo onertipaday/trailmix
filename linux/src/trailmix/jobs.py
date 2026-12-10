@@ -72,6 +72,7 @@ def transcribe(session_dir: Path, meta: session.Meta, recognize: engine.Recogniz
     # Readable file first, JSON last: transcript.json is the "done" marker.
     readable = transcript.render(segments, session_dir.name)
     session.write_text_atomic(session_dir / session.READABLE_TRANSCRIPT, readable)
+    session.write_text_atomic(session_dir / session.SUBTITLES, transcript.render_srt(segments))
     data = transcript.to_dict(segments, "parakeet", model, created)
     session.write_json_atomic(session_dir / session.TRANSCRIPT, data)
     session_log(session_dir, f"done: {len(segments)} segments")

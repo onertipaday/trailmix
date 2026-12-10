@@ -22,6 +22,7 @@ MIX_TEMP = "mix.tmp.m4a"
 META = "meta.json"
 TRANSCRIPT = "transcript.json"
 READABLE_TRANSCRIPT = "transcript.md.txt"
+SUBTITLES = "mixed.srt"  # same name as mixed.mp4/m4a: players load it with them
 TRANSCRIPT_LOG = "transcript.log"
 CAPTURE_LOG = "capture.log"
 VIDEO = "video.mkv"

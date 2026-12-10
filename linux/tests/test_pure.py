@@ -230,6 +230,33 @@ def test_paragraphs_cap_length_so_timestamps_recur():
     assert " ".join(p.text for p in paras) == " ".join(s.text for s in segs)  # nothing lost
 
 
+def test_srt_time():
+    assert transcript.srt_time(3_723_456) == "01:02:03,456"
+    assert transcript.srt_time(0) == "00:00:00,000"
+
+
+def test_cues_split_long_segments_and_keep_short_ones():
+    short = _timed("mic", 1, 2, "Sì, va bene.")
+    words = " ".join(f"parola{i:02d}" for i in range(20))  # 179 characters: 3 cues
+    long = _timed("system", 10, 20, words)
+    cs = transcript.cues([short, long])
+    assert cs[0] == short
+    rest = cs[1:]
+    sizes = [len(c.text) for c in rest]
+    assert len(rest) == 3 and max(sizes) <= transcript.CUE_MAX_CHARS
+    assert min(sizes) >= max(sizes) / 2  # balanced: no one-word tail
+    assert " ".join(c.text for c in rest) == words
+    assert rest[0].start_ms == 10_000 and rest[-1].end_ms == 20_000
+    assert rest[0].end_ms == rest[1].start_ms  # contiguous
+    assert all(c.speaker == "system" for c in rest)
+
+
+def test_render_srt():
+    srt = transcript.render_srt([_timed("mic", 0.5, 1.25, "ciao"), _timed("system", 61, 62, "buongiorno")])
+    assert srt == ("1\n00:00:00,500 --> 00:00:01,250\nMic: ciao\n\n"
+                   "2\n00:01:01,000 --> 00:01:02,000\nSystem: buongiorno\n")
+
+
 def test_render_uses_paragraphs():
     md = transcript.render([_timed("mic", 0, 1, "a"), _timed("mic", 1.2, 2, "b")], "t")
     assert "**[00:00:00] Mic:** a b" in md
