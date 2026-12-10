@@ -21,12 +21,13 @@ gi.require_version("AyatanaAppIndicator3", "0.1")
 from gi.repository import AyatanaAppIndicator3 as AppIndicator
 from gi.repository import GLib, Gtk
 
-from trailmix import config, duration, echo, engine, jobs, portal, recording, silence
+from trailmix import config, duration, echo, engine, jobs, portal, recording, session, silence
 from trailmix.log import log
 from trailmix.notify import notify
 
 ICON_IDLE = "audio-input-microphone-symbolic"
 ICON_RECORDING = "media-record"
+RECENT = 5  # sessions in the Recent recordings submenu
 PRESETS = [("15 minutes", 900), ("30 minutes", 1800), ("1 hour", 3600), ("2 hours", 7200)]
 
 
@@ -85,6 +86,9 @@ class Tray:
         menu.append(Gtk.SeparatorMenuItem())
 
         menu.append(self._item("Open recordings folder", self.open_folder))
+        recent = Gtk.MenuItem(label="Recent recordings")
+        recent.set_submenu(self._recent_menu())
+        menu.append(recent)
         menu.append(self._item("Change recordings folder…", self.change_folder, sensitive=not recording_now))
         if self.cfg.transcription_enabled and not self.model_cached:
             menu.append(self._item("Download transcription model", self.download_model))
@@ -170,6 +174,24 @@ class Tray:
     def _on_limit_toggled(self, item: Gtk.RadioMenuItem, seconds: float | None) -> None:
         if item.get_active():
             self.set_limit(seconds)
+
+    def _recent_menu(self) -> Gtk.Menu:
+        """The last RECENT sessions, newest first (not the one being recorded)."""
+        sub = Gtk.Menu()
+        current = self.rec.dir if self.rec else None
+        dirs = [d for d in session.list_sessions(self.cfg.recordings_dir) if d != current][-RECENT:][::-1]
+        if not dirs:
+            sub.append(self._item("No recordings yet", lambda *_: None, sensitive=False))
+        for d in dirs:
+            readable = d / session.READABLE_TRANSCRIPT
+            actions = Gtk.Menu()
+            actions.append(self._item("Open transcript", lambda *_, p=readable: _xdg_open(p),
+                                      sensitive=readable.is_file()))
+            actions.append(self._item("Open folder", lambda *_, p=d: _xdg_open(p)))
+            item = Gtk.MenuItem(label=session.describe(d, self.cfg.transcription_enabled))
+            item.set_submenu(actions)
+            sub.append(item)
+        return sub
 
     def _rebuild_later(self) -> None:
         """Rebuild after the current signal handler returns (the menu emitting it is replaced)."""
@@ -363,6 +385,10 @@ class Tray:
         except Exception as e:  # noqa: BLE001 - menu state only; logged, shown as "not downloaded"
             log.warning("could not check the model cache: %s", e)
             return False
+
+
+def _xdg_open(path: Path) -> None:
+    subprocess.Popen(["xdg-open", str(path)])
 
 
 def main(cfg: config.Config) -> int:

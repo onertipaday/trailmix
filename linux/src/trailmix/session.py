@@ -14,6 +14,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from trailmix import duration
+
 MIC = "mic.ogg"
 SYSTEM = "system.ogg"
 TRACK_FILES = {"mic": MIC, "system": SYSTEM}
@@ -121,6 +123,21 @@ def audio_files(meta: Meta) -> dict[str, str]:
     return {t: f for t, f in meta.files.items() if t in TRACK_FILES}
 
 
+def recent_label(name: str, duration_s: int | None, done: bool) -> str:
+    """Tray label: `2026.12.04-1014-2`, 2981 s -> `2026-12-04 10:14 (2) · 49:41`."""
+    try:
+        when = datetime.strptime(name[:15], NAME_FORMAT).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        when = name
+    nth = name[15:].lstrip("-")
+    parts = [when + (f" ({nth})" if nth else "")]
+    if duration_s is not None:
+        parts.append(duration.clock(duration_s))
+    if not done:
+        parts.append("pending")
+    return " · ".join(parts)
+
+
 class State(Enum):
     EMPTY = "empty"  # no audio, no video
     NEEDS_RECOVERY = "needs_recovery"  # media on disk, no meta.json
@@ -174,6 +191,16 @@ def list_sessions(root: Path) -> list[Path]:
     if not root.is_dir():
         return []
     return sorted(p for p in root.iterdir() if p.is_dir() and is_session_name(p.name))
+
+
+def describe(session_dir: Path, transcription_enabled: bool) -> str:
+    """recent_label for a session folder on disk."""
+    try:
+        seconds: int | None = read_meta(session_dir).duration_seconds
+    except ValueError:  # no meta.json yet, or malformed
+        seconds = None
+    done = classify(set(os.listdir(session_dir)), transcription_enabled) is State.DONE
+    return recent_label(session_dir.name, seconds, done)
 
 
 def present_tracks(session_dir: Path, include_video: bool = False) -> dict[str, Path]:

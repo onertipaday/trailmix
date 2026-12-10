@@ -121,6 +121,24 @@ def test_classify(names, enabled, state):
     assert session.classify(names, enabled) is state
 
 
+def test_recent_label():
+    assert session.recent_label("2026.12.04-1014", 2981, True) == "2026-12-04 10:14 · 49:41"
+    assert session.recent_label("2026.12.04-1014-2", None, False) == "2026-12-04 10:14 (2) · pending"
+
+
+def test_describe_session_on_disk(tmp_path):
+    d = tmp_path / "2026.12.04-1014"
+    d.mkdir()
+    (d / "mic.ogg").write_bytes(b"x")
+    assert session.describe(d, True) == "2026-12-04 10:14 · pending"  # crashed: no meta.json yet
+    t = datetime(2026, 12, 4, 10, 14, tzinfo=UTC)
+    m = session.Meta(t, t + timedelta(seconds=75), {"mic": "mic.ogg"}, {"mic": 0}, {"microphone": True})
+    session.write_json_atomic(d / "meta.json", m.to_dict())
+    for f in ("mixed.m4a", "transcript.json"):
+        (d / f).write_text("{}")
+    assert session.describe(d, True) == "2026-12-04 10:14 · 1:15"
+
+
 def test_meta_roundtrip_and_recovered():
     tz = UTC
     m = session.Meta(datetime(2026, 1, 1, tzinfo=tz), datetime(2026, 1, 1, 0, 1, 5, tzinfo=tz),
