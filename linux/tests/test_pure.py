@@ -208,6 +208,33 @@ def test_transcript_shift_merge_render():
     assert d["segments"][1] == {"speaker": "system", "start_ms": 700, "end_ms": 2500, "text": "hello there"}
 
 
+def _timed(speaker, start_s, end_s, text):
+    return transcript.Segment(speaker, int(start_s * 1000), int(end_s * 1000), text)
+
+
+def test_paragraphs_join_one_speakers_consecutive_segments():
+    segs = [_timed("mic", 0, 1, "Ciao,"), _timed("mic", 1.5, 3, "come va?"),  # 0.5 s pause: joined
+            _timed("system", 3.2, 4, "Bene."),                            # other speaker: new paragraph
+            _timed("mic", 4.5, 5, "Allora"), _timed("mic", 8.6, 9, "partiamo.")]  # 3.6 s pause: split
+    paras = transcript.paragraphs(segs)
+    assert [(p.speaker, p.start_ms, p.end_ms, p.text) for p in paras] == [
+        ("mic", 0, 3000, "Ciao, come va?"), ("system", 3200, 4000, "Bene."),
+        ("mic", 4500, 5000, "Allora"), ("mic", 8600, 9000, "partiamo.")]
+
+
+def test_paragraphs_cap_length_so_timestamps_recur():
+    segs = [_timed("system", i * 10, i * 10 + 9, f"s{i}") for i in range(13)]  # 130 s, 1 s pauses
+    paras = transcript.paragraphs(segs)
+    assert [p.start_ms for p in paras] == [0, 60_000, 120_000]
+    assert all(p.end_ms - p.start_ms <= 60_000 for p in paras)
+    assert " ".join(p.text for p in paras) == " ".join(s.text for s in segs)  # nothing lost
+
+
+def test_render_uses_paragraphs():
+    md = transcript.render([_timed("mic", 0, 1, "a"), _timed("mic", 1.2, 2, "b")], "t")
+    assert "**[00:00:00] Mic:** a b" in md
+
+
 # --- limits --------------------------------------------------------------------
 
 
