@@ -85,7 +85,11 @@ def drop_raw_video(session_dir: Path) -> None:
     """Remove video.mkv once mixed.mp4 holds every one of its video packets:
     the same video twice doubles the folder (444 MB each on a 50-minute call)."""
     raw, out = session_dir / session.VIDEO, session_dir / session.MIXED_VIDEO
-    src, dst = mixdown.video_packets(raw), mixdown.video_packets(out)
+    try:
+        src, dst = mixdown.video_packets(raw), mixdown.video_packets(out)
+    except (subprocess.CalledProcessError, OSError) as e:  # only saves disk: never stop the transcript for it
+        session_log(session_dir, f"kept {session.VIDEO}: couldn't count its packets ({e})")
+        return
     if not mixdown.same_video(src, dst):
         session_log(session_dir, f"kept {session.VIDEO}: {src} video packets, {session.MIXED_VIDEO} has {dst}")
         return
