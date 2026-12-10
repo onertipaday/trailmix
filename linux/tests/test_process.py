@@ -1,10 +1,15 @@
-"""The recorder's child process must stop when trailmix is killed."""
+"""Process lifetime: the recorder's child must stop when trailmix is killed;
+the lock file must keep the running trailmix's PID."""
 
 import os
 import signal
 import subprocess
 import sys
 import time
+
+import pytest
+
+from trailmix import paths, recording
 
 PARENT = """
 import subprocess, sys
@@ -38,3 +43,12 @@ def test_child_gets_sigint_when_parent_is_killed():
     finally:
         if _alive(child):
             os.kill(child, signal.SIGKILL)
+
+
+def test_failed_lock_keeps_the_holders_pid(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    held = recording.acquire_lock()
+    with pytest.raises(SystemExit):
+        recording.acquire_lock()  # a second trailmix, refused
+    assert paths.lock_file().read_text() == str(os.getpid())
+    held.close()

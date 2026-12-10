@@ -129,14 +129,17 @@ def stopped_meta(started: datetime, ended: datetime, present: Sequence[str],
 
 
 def acquire_lock() -> IO[str]:
-    """One recorder per user. Held (by keeping the file open) for the process lifetime."""
+    """One recorder per user. Held (by keeping the file open) for the process
+    lifetime; the file holds its PID, for `trailmix toggle`. Opened without
+    truncating: a refused second trailmix must not erase the holder's PID."""
     paths.state_dir().mkdir(parents=True, exist_ok=True)
-    f = paths.lock_file().open("w")
+    f = paths.lock_file().open("a+")
     try:
         fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         f.close()
         raise SystemExit("another trailmix is already running (tray or `trailmix record`)") from None
+    f.truncate(0)
     f.write(str(os.getpid()))
     f.flush()
     return f
