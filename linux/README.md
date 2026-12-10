@@ -53,6 +53,8 @@ The [quick start](#quick-start) is the whole install. `make install` puts a `tra
 
 The venv is created on `/usr/bin/python3` with `--system-site-packages` because PyGObject and the AppIndicator typelibs come from the distribution, not PyPI. That is the usual arrangement for GTK apps, and it ties the venv to the system Python's minor version: after a Fedora upgrade that moves `/usr/bin/python3` to a new minor version (say 3.14 to 3.15), the installed `trailmix` stops starting until you run `make install` (or `make venv`) again in this folder. The Makefile notices the version change and rebuilds the venv by itself.
 
+**RPM (Fedora).** `make rpm` builds a package from the committed HEAD (`git archive`, so uncommitted changes are left out), versioned `0.1.0^<commit date>git<short hash>`; `RELEASE=2` rebuilds the same commit. It installs a venv in `/opt/trailmix` and `/usr/bin/trailmix`, takes onnxruntime and numpy from Fedora (`python3-onnxruntime`, for when PyPI has no onnxruntime wheels for the system Python) and requires the Python it was built for, so a Fedora Python upgrade calls for a rebuild. The spec is `packaging/trailmix.spec`; building needs `rpm-build`, `uv` and network access (uv downloads the pinned wheels).
+
 ## Use
 
 Launch **trailmix** from the app grid (or run `trailmix`). The microphone icon in the top bar is the app.
@@ -195,6 +197,7 @@ The original is Swift on ScreenCaptureKit, AVAudioEngine and Core ML, none of wh
 ```sh
 make test          # 131 tests: pure functions, real-ffmpeg mix/recovery, real-GStreamer video on a test pattern, child cleanup; ~9 s
 make lint          # ruff, pinned in the dev group
+make rpm           # RPM from the committed HEAD (see Install notes)
 make run OUT=/tmp/scratch          # tray against a scratch folder
 make record OUT=/tmp/scratch STOP_AFTER=30s
 ```
