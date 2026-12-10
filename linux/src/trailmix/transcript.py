@@ -55,6 +55,29 @@ def merge(per_track: Mapping[str, Iterable[Segment]]) -> list[Segment]:
     return sorted(segs, key=lambda s: (s.start_ms, s.speaker))
 
 
+# Reading aid for transcript.md.txt only; transcript.json keeps every segment.
+# On a 50-minute call 94% of the pauses between two segments of one speaker
+# were under 3 s; the cap keeps a timestamp at least once a minute.
+PARAGRAPH_GAP_MS = 3_000
+PARAGRAPH_MAX_MS = 60_000
+
+
+def paragraphs(segments: Iterable[Segment], max_gap_ms: int = PARAGRAPH_GAP_MS,
+               max_len_ms: int = PARAGRAPH_MAX_MS) -> list[Segment]:
+    """Join consecutive segments of one speaker into one, unless the pause
+    between them is longer than max_gap_ms or the result would span more
+    than max_len_ms."""
+    out: list[Segment] = []
+    for s in segments:
+        last = out[-1] if out else None
+        if (last is not None and last.speaker == s.speaker
+                and s.start_ms - last.end_ms <= max_gap_ms and s.end_ms - last.start_ms <= max_len_ms):
+            out[-1] = Segment(last.speaker, last.start_ms, max(last.end_ms, s.end_ms), f"{last.text} {s.text}")
+        else:
+            out.append(s)
+    return out
+
+
 def to_dict(segments: Iterable[Segment], engine: str, model: str, created_at: str) -> dict[str, Any]:
     return {
         "engine": engine,
@@ -74,7 +97,8 @@ def clock(ms: int) -> str:
 
 
 def render(segments: Iterable[Segment], title: str) -> str:
+    """Markdown transcript, one paragraph per speaker turn (see `paragraphs`)."""
     lines = [f"# {title}", ""]
-    for s in segments:
+    for s in paragraphs(segments):
         lines += [f"**[{clock(s.start_ms)}] {LABELS.get(s.speaker, s.speaker)}:** {s.text}", ""]
     return "\n".join(lines)
