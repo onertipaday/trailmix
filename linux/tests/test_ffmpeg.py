@@ -89,3 +89,16 @@ def test_worker_releases_the_model_when_the_queue_is_empty(tmp_path, monkeypatch
         worker.submit(tmp_path)
         assert done.wait(5)
         assert len(loads) == expected
+
+
+def test_drop_raw_video_keeps_the_file_when_it_cannot_count(tmp_path, monkeypatch):
+    (tmp_path / session.VIDEO).write_bytes(b"x")
+    (tmp_path / session.MIXED_VIDEO).write_bytes(b"x")
+
+    def broken(path):
+        raise subprocess.CalledProcessError(1, ["ffprobe"], stderr="boom")
+
+    monkeypatch.setattr(mixdown, "video_packets", broken)
+    jobs.drop_raw_video(tmp_path)  # an optimization: must not abort finish() before transcription
+    assert (tmp_path / session.VIDEO).exists()
+    assert "kept video.mkv" in (tmp_path / session.TRANSCRIPT_LOG).read_text()
