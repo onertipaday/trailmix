@@ -1,5 +1,6 @@
 """Transcript data and rendering (pure). Same schema as upstream transcript.json."""
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -94,6 +95,53 @@ def clock(ms: int) -> str:
     h, rem = divmod(ms // 1000, 3600)
     m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+# About two subtitle lines. The engine times whole segments only (up to
+# ~20 s and 60 words on a real call), so a long segment is cut into cues at
+# word boundaries and each cue gets its share of the time by length.
+CUE_MAX_CHARS = 80
+
+
+def _chunks(words: list[str], max_chars: int) -> list[str]:
+    """Words grouped into chunks of about equal length, none over max_chars
+    (a longer word stands alone). Equal rather than greedy, so a long
+    segment doesn't end on a one-word cue that flashes by."""
+    target = len(" ".join(words)) / max(1, math.ceil(len(" ".join(words)) / max_chars))
+    out: list[str] = []
+    for w in words:
+        if out and len(out[-1]) < target and len(out[-1]) + 1 + len(w) <= max_chars:
+            out[-1] = f"{out[-1]} {w}"
+        else:
+            out.append(w)
+    return out
+
+
+def cues(segments: Iterable[Segment], max_chars: int = CUE_MAX_CHARS) -> list[Segment]:
+    """Segments cut into subtitle-sized pieces, times split in proportion to text length."""
+    out: list[Segment] = []
+    for s in segments:
+        parts = _chunks(s.text.split(), max_chars)
+        total = sum(len(p) for p in parts)
+        span = s.end_ms - s.start_ms
+        done = 0
+        for p in parts:
+            start = s.start_ms + round(span * done / total)
+            done += len(p)
+            out.append(Segment(s.speaker, start, s.start_ms + round(span * done / total), p))
+    return out
+
+
+def srt_time(ms: int) -> str:
+    return f"{clock(ms)},{ms % 1000:03d}"
+
+
+def render_srt(segments: Iterable[Segment]) -> str:
+    """SubRip subtitles on the session clock, which is mixed.mp4's and mixed.m4a's timeline."""
+    return "\n".join(
+        f"{i}\n{srt_time(c.start_ms)} --> {srt_time(c.end_ms)}\n{LABELS.get(c.speaker, c.speaker)}: {c.text}\n"
+        for i, c in enumerate(cues(segments), 1)
+    )
 
 
 def render(segments: Iterable[Segment], title: str) -> str:
